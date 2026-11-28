@@ -711,6 +711,14 @@ static void build_manufacturer_payload(void) {
     }
 #endif
 
+
+    #if IS_ENABLED(CONFIG_ZMK_SPLIT_ROLE_CENTRAL) || !IS_ENABLED(CONFIG_ZMK_SPLIT)
+    flags |= (1 << 6);
+    if (zmk_endpoints_selected().transport == ZMK_TRANSPORT_USB) {
+        flags |= (1 << 7);
+    }
+#endif
+
     manufacturer_data.status_flags = flags;
 
     // Device role and peripheral batteries
