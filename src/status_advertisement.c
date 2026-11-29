@@ -24,6 +24,7 @@
 #include <zmk/hid.h>
 #include <zmk/status_advertisement.h>
 #include <zmk/events/modifiers_state_changed.h>
+#include <zmk/events/keycode_state_changed.h>
 #include <zmk/events/activity_state_changed.h>
 #include <zmk/activity.h>
 
@@ -253,6 +254,33 @@ static int modifiers_changed_listener(const zmk_event_t *eh) {
 ZMK_LISTENER(prospector_modifiers_listener, modifiers_changed_listener);
 ZMK_SUBSCRIPTION(prospector_modifiers_listener, zmk_modifiers_state_changed);
 
+// Tandem patch: fast modifier updates.
+// ZMK core never raises zmk_modifiers_state_changed, so the listener above never fires and
+// modifier changes only went out on the regular timer (up to 500 ms late while typing).
+// This watches keycode events instead: when Ctrl, Shift, Alt or Gui (HID usage page 0x07,
+// keycodes 0xE0 to 0xE7) goes down or up, send a short burst like a layer change does.
+// Implicit modifiers (for example the Shift inside LS(TAB)) are ignored on purpose, so
+// ordinary symbol typing does not cause extra broadcasts. The 5 ms delay lets ZMK update
+// its HID report first, so the packet carries the new modifier state.
+#define TANDEM_MOD_BURST_COUNT 3
+#define TANDEM_MOD_DELAY_MS 5
+
+static int tandem_mod_keycode_listener(const zmk_event_t *eh) {
+    const struct zmk_keycode_state_changed *ev = as_zmk_keycode_state_changed(eh);
+    if (ev == NULL || !adv_started) {
+        return ZMK_EV_EVENT_BUBBLE;
+    }
+    if (ev->usage_page == 0x07 && ev->keycode >= 0xE0 && ev->keycode <= 0xE7) {
+        atomic_set(&burst_remaining, TANDEM_MOD_BURST_COUNT);
+        k_work_cancel_delayable(&adv_work);
+        k_work_schedule(&adv_work, K_MSEC(TANDEM_MOD_DELAY_MS));
+    }
+    return ZMK_EV_EVENT_BUBBLE;
+}
+
+ZMK_LISTENER(tandem_mod_keycode, tandem_mod_keycode_listener);
+ZMK_SUBSCRIPTION(tandem_mod_keycode, zmk_keycode_state_changed);
+
 // Activity state listener for sleep/wake handling
 // This ensures proper advertising restart after system sleep
 static int activity_state_listener(const zmk_event_t *eh) {
@@ -378,11 +406,15 @@ static struct zmk_status_adv_data manufacturer_data; // Use structured data dire
 // =====================================================================
 
 // --- MODE 1: Piggyback data ---
+// Tandem patch (tandem-main): BT_LE_ADV_OPT_FORCE_NAME_IN_AD is an enum value in upstream
+// Zephyr 4.x, so #if defined() never saw it and upstream ZMK main fell back to replacing
+// ZMK's advertising data (Windows then hides the keyboard while pairing). ZMK main always
+// uses FORCE_NAME_IN_AD, so the check is now the Zephyr major version.
 // Name placement depends on Zephyr version:
 //   FORCE_NAME_IN_AD available (cormoran fork): name in AD → SD free for manufacturer
 //   FORCE_NAME_IN_AD absent (upstream Zephyr): name in SD → manufacturer must go in AD
 // Without this separation, 28-byte manufacturer + name in SD exceeds 31-byte limit → name truncated
-#if defined(BT_LE_ADV_OPT_FORCE_NAME_IN_AD)
+#if KERNEL_VERSION_MAJOR >= 4
 // Newer Zephyr: ZMK uses FORCE_NAME_IN_AD → name in AD, SD free for manufacturer data
 static struct bt_data zmk_ad_restore[] = {
     BT_DATA_BYTES(BT_DATA_GAP_APPEARANCE, BT_BYTES_LIST_LE16(CONFIG_BT_DEVICE_APPEARANCE)),
@@ -436,7 +468,12 @@ static const struct bt_le_adv_param prospector_adv_params = {
 // MODE 2 was occupying the advertising set during profile switch.
 // Uses BT_LE_ADV_OPT_CONNECTABLE (not BT_LE_ADV_OPT_CONN) for Zephyr compatibility.
 static const struct bt_le_adv_param proxy_connectable_params = {
+#if KERNEL_VERSION_MAJOR >= 4
+    // Tandem patch: name in AD like ZMK main, so the scan response is free for status data
+    .options = BT_LE_ADV_OPT_CONN | BT_LE_ADV_OPT_USE_NAME | BT_LE_ADV_OPT_FORCE_NAME_IN_AD,
+#else
     .options = BT_LE_ADV_OPT_CONNECTABLE | BT_LE_ADV_OPT_USE_NAME,
+#endif
     .interval_min = BT_GAP_ADV_FAST_INT_MIN_2,  // 100ms
     .interval_max = BT_GAP_ADV_FAST_INT_MAX_2,  // 150ms
 };
@@ -711,11 +748,23 @@ static void build_manufacturer_payload(void) {
     }
 #endif
 
-
-    #if IS_ENABLED(CONFIG_ZMK_SPLIT_ROLE_CENTRAL) || !IS_ENABLED(CONFIG_ZMK_SPLIT)
-    flags |= (1 << 6);
-    if (zmk_endpoints_selected().transport == ZMK_TRANSPORT_USB) {
-        flags |= (1 << 7);
+    // Tandem patch: report which output ZMK is sending keys to.
+    // Bit 6 = output reported, bit 7 = USB (clear = Bluetooth). Both bits are unused in the
+    // official protocol, so Prospector scanners ignore them. Nothing selected: bit 6 stays clear.
+#if IS_ENABLED(CONFIG_ZMK_SPLIT_ROLE_CENTRAL) || !IS_ENABLED(CONFIG_ZMK_SPLIT)
+    {
+#if KERNEL_VERSION_MAJOR >= 4
+        enum zmk_transport selected = zmk_endpoint_get_selected().transport;
+        if (selected != ZMK_TRANSPORT_NONE) {
+#else
+        enum zmk_transport selected = zmk_endpoints_selected().transport;
+        {
+#endif
+            flags |= (1 << 6);
+            if (selected == ZMK_TRANSPORT_USB) {
+                flags |= (1 << 7);
+            }
+        }
     }
 #endif
 
@@ -1027,7 +1076,7 @@ static void adv_work_handler(struct k_work *work) {
 
     if (!prospector_adv_active) {
         // Try piggyback on ZMK's advertising
-#if defined(BT_LE_ADV_OPT_FORCE_NAME_IN_AD)
+#if KERNEL_VERSION_MAJOR >= 4
         // Newer Zephyr: ZMK puts name in AD → SD is free for manufacturer data
         int err = bt_le_adv_update_data(zmk_ad_restore, ARRAY_SIZE(zmk_ad_restore),
                                         piggyback_sd, ARRAY_SIZE(piggyback_sd));
@@ -1079,9 +1128,17 @@ static void adv_work_handler(struct k_work *work) {
                 // Active profile NOT connected → connectable proxy
                 // (ZMK's update_advertising() likely failed with -EALREADY)
                 // Manufacturer data in AD, Zephyr auto-appends name to SD
+#if KERNEL_VERSION_MAJOR >= 4
+                // Tandem patch: same data as ZMK's own advertising (keyboard appearance,
+                // HID and battery services, name), status data in the scan response
+                err = bt_le_adv_start(&proxy_connectable_params,
+                                      zmk_ad_restore, ARRAY_SIZE(zmk_ad_restore),
+                                      piggyback_sd, ARRAY_SIZE(piggyback_sd));
+#else
                 err = bt_le_adv_start(&proxy_connectable_params,
                                       prospector_ad, ARRAY_SIZE(prospector_ad),
                                       NULL, 0);
+#endif
                 if (err == 0) {
                     prospector_adv_active = true;
                     prospector_adv_connectable = true;
