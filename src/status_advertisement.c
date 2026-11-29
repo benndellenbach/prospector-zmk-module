@@ -281,6 +281,35 @@ static int tandem_mod_keycode_listener(const zmk_event_t *eh) {
 ZMK_LISTENER(tandem_mod_keycode, tandem_mod_keycode_listener);
 ZMK_SUBSCRIPTION(tandem_mod_keycode, zmk_keycode_state_changed);
 
+// Tandem patch 3: Caps Word in status flag bit 0.
+// tandem_caps_word.c (built in place of ZMK caps word, see CMakeLists.txt) raises
+// zmk_caps_word_state_changed on each real on or off change. Keep the state here and
+// send a short burst so the Caps chip in the app follows right away.
+#if IS_ENABLED(CONFIG_DT_HAS_ZMK_BEHAVIOR_CAPS_WORD_ENABLED)
+#include <zmk/events/caps_word_state_changed.h>
+
+#define TANDEM_CAPS_BURST_COUNT 3
+
+static bool tandem_caps_word_active = false;
+
+static int tandem_caps_word_listener(const zmk_event_t *eh) {
+    const struct zmk_caps_word_state_changed *ev = as_zmk_caps_word_state_changed(eh);
+    if (ev == NULL) {
+        return ZMK_EV_EVENT_BUBBLE;
+    }
+    tandem_caps_word_active = ev->active;
+    if (adv_started) {
+        atomic_set(&burst_remaining, TANDEM_CAPS_BURST_COUNT);
+        k_work_cancel_delayable(&adv_work);
+        k_work_schedule(&adv_work, K_NO_WAIT);
+    }
+    return ZMK_EV_EVENT_BUBBLE;
+}
+
+ZMK_LISTENER(tandem_caps_word, tandem_caps_word_listener);
+ZMK_SUBSCRIPTION(tandem_caps_word, zmk_caps_word_state_changed);
+#endif
+
 // Activity state listener for sleep/wake handling
 // This ensures proper advertising restart after system sleep
 static int activity_state_listener(const zmk_event_t *eh) {
@@ -765,6 +794,13 @@ static void build_manufacturer_payload(void) {
                 flags |= (1 << 7);
             }
         }
+    }
+#endif
+
+#if IS_ENABLED(CONFIG_DT_HAS_ZMK_BEHAVIOR_CAPS_WORD_ENABLED)
+    // Tandem patch 3: Caps Word (bit 0)
+    if (tandem_caps_word_active) {
+        flags |= ZMK_STATUS_FLAG_CAPS_WORD;
     }
 #endif
 

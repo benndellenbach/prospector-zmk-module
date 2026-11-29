@@ -10,6 +10,19 @@ if(CONFIG_ZMK_STATUS_ADVERTISEMENT)
         target_sources(app PRIVATE src/status_advertisement.c)
 endif()
 
+# Tandem patch 3: Caps Word state in status flag bit 0.
+# ZMK caps word has no event or public state, so build tandem_caps_word.c (ZMK's own
+# caps word plus zmk_caps_word_state_changed) in place of ZMK's behavior_caps_word.c.
+# The adapter shield has its own copy below, so leave that path alone.
+if(CONFIG_ZMK_STATUS_ADVERTISEMENT AND CONFIG_DT_HAS_ZMK_BEHAVIOR_CAPS_WORD_ENABLED AND NOT CONFIG_SHIELD_PROSPECTOR_ADAPTER)
+        target_sources(app PRIVATE src/events/caps_word_state_changed.c)
+        set_source_files_properties(
+                ${APPLICATION_SOURCE_DIR}/src/behaviors/behavior_caps_word.c
+                TARGET_DIRECTORY app
+                PROPERTIES HEADER_FILE_ONLY ON)
+        target_sources(app PRIVATE src/behaviors/tandem_caps_word.c)
+endif()
+
 # Add scanner mode support.
 # status_scanner.c = BLE receive layer, scanner_core.c = keyboard state.
 # Both are shield-agnostic and shared by every scanner shield.
