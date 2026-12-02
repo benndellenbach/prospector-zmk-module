@@ -156,6 +156,12 @@ int zmk_status_advertisement_start(void);
  */
 int zmk_status_advertisement_stop(void);
 
+/**
+ * @brief Tandem patch 5: stop advertising and start the status broadcast over from scratch
+ * @return 0 on success, -ENODEV if the broadcast is not running
+ */
+int zmk_status_advertisement_restart(void);
+
 #ifdef __cplusplus
 }
 #endif

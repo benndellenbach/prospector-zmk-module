@@ -23,6 +23,12 @@ if(CONFIG_ZMK_STATUS_ADVERTISEMENT AND CONFIG_DT_HAS_ZMK_BEHAVIOR_CAPS_WORD_ENAB
         target_sources(app PRIVATE src/behaviors/tandem_caps_word.c)
 endif()
 
+# Tandem patch 5: &tandem_reset, keys that restart the status broadcast (action 0) or
+# reset the central, the dongle (action 1). Built whenever the keymap uses it.
+if(CONFIG_DT_HAS_ZMK_BEHAVIOR_TANDEM_RESET_ENABLED)
+        target_sources(app PRIVATE src/behaviors/tandem_reset.c)
+endif()
+
 # Add scanner mode support.
 # status_scanner.c = BLE receive layer, scanner_core.c = keyboard state.
 # Both are shield-agnostic and shared by every scanner shield.

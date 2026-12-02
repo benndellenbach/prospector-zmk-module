@@ -1,0 +1,15 @@
+# Copyright (c) 2026 The ZMK Contributors
+# SPDX-License-Identifier: MIT
+
+description: |
+  Tandem patch 5. Runs on the central (the dongle), wherever the key is pressed.
+  action 0 restarts the status broadcast; action 1 resets the central.
+
+compatible: "zmk,behavior-tandem-reset"
+
+include: zero_param.yaml
+
+properties:
+  action:
+    type: int
+    default: 0
