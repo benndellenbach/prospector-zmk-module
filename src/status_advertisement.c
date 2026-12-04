@@ -632,6 +632,35 @@ static int peripheral_battery_listener(const zmk_event_t *eh) {
 }
 #endif
 
+#if IS_ENABLED(CONFIG_ZMK_STATUS_ADV_TANDEM_LINK_CHECK)
+// Tandem patch 6: report 0 for a half whose split link is not up.
+// peripheral_batteries[] keeps the last level each half reported. ZMK v0.3 queues a 0
+// on a clean disconnect, but if that event is lost (or a slot is still CONNECTING after
+// a reconnect) the old level would be broadcast as if the half were there. So each
+// payload asks the connection table which slots really have a connected link.
+// peripheral_slot_index_for_conn() is defined in ZMK's split/bluetooth/central.c
+// (not static there, but not in a header), so it is declared here.
+extern int peripheral_slot_index_for_conn(struct bt_conn *conn);
+
+static void tandem_mark_live_slot(struct bt_conn *conn, void *user_data) {
+    uint8_t *live = user_data;
+    struct bt_conn_info info;
+    if (bt_conn_get_info(conn, &info) < 0) return;
+    if (info.state != BT_CONN_STATE_CONNECTED) return;
+    if (info.role != BT_CONN_ROLE_CENTRAL) return; // a PC link, not a split half
+    int idx = peripheral_slot_index_for_conn(conn);
+    if (idx >= 0 && idx < 3) {
+        *live |= BIT(idx);
+    }
+}
+
+static uint8_t tandem_live_slots(void) {
+    uint8_t live = 0;
+    bt_conn_foreach(BT_CONN_TYPE_LE, tandem_mark_live_slot, &live);
+    return live;
+}
+#endif
+
 static void build_manufacturer_payload(void) {
     // Build 26-byte structured manufacturer data
     memset(&manufacturer_data, 0, sizeof(manufacturer_data));
@@ -847,10 +876,21 @@ static void build_manufacturer_payload(void) {
 #define CONFIG_ZMK_STATUS_ADV_RIGHT_PERIPHERAL 1
 #endif
 
-    // Get peripheral batteries using configurable indices
-    uint8_t half_battery = peripheral_batteries[CONFIG_ZMK_STATUS_ADV_HALF_PERIPHERAL];
-    uint8_t aux1_battery = peripheral_batteries[CONFIG_ZMK_STATUS_ADV_AUX1_PERIPHERAL];
-    uint8_t aux2_battery = peripheral_batteries[CONFIG_ZMK_STATUS_ADV_AUX2_PERIPHERAL];
+    // Get peripheral batteries using configurable indices.
+    // Tandem patch 6: a slot without a connected link reports 0 (the app shows it dropped).
+    uint8_t levels[3];
+    memcpy(levels, peripheral_batteries, sizeof(levels));
+#if IS_ENABLED(CONFIG_ZMK_STATUS_ADV_TANDEM_LINK_CHECK)
+    uint8_t live = tandem_live_slots();
+    for (int i = 0; i < 3; i++) {
+        if (!(live & BIT(i))) {
+            levels[i] = 0;
+        }
+    }
+#endif
+    uint8_t half_battery = levels[CONFIG_ZMK_STATUS_ADV_HALF_PERIPHERAL];
+    uint8_t aux1_battery = levels[CONFIG_ZMK_STATUS_ADV_AUX1_PERIPHERAL];
+    uint8_t aux2_battery = levels[CONFIG_ZMK_STATUS_ADV_AUX2_PERIPHERAL];
 
     /*
      * Scanner display mapping:
@@ -875,9 +915,9 @@ static void build_manufacturer_payload(void) {
         // in the Aux1 slot.
         uint8_t central_battery = battery_level;
         manufacturer_data.battery_level =                          // Left arc
-            peripheral_batteries[CONFIG_ZMK_STATUS_ADV_LEFT_PERIPHERAL];
+            levels[CONFIG_ZMK_STATUS_ADV_LEFT_PERIPHERAL];
         manufacturer_data.peripheral_battery[0] =                  // Right arc
-            peripheral_batteries[CONFIG_ZMK_STATUS_ADV_RIGHT_PERIPHERAL];
+            levels[CONFIG_ZMK_STATUS_ADV_RIGHT_PERIPHERAL];
         manufacturer_data.peripheral_battery[1] = central_battery; // Aux1 = central itself
         manufacturer_data.peripheral_battery[2] = aux2_battery;    // Aux2
     } else {
