@@ -169,8 +169,8 @@ config ZMK_STATUS_ADV_TANDEM_LINK_CHECK
       Tandem patch 6. Each broadcast checks which split peripherals have a connected
       link and sends 0 for the others instead of their last battery level, so the
       Tandem app shows a dropped half. Uses peripheral_slot_index_for_conn() from
-      ZMK's split central (present in ZMK v0.3); turn this off if a newer ZMK
-      fails to link it.
+      ZMK's split central (present in ZMK v0.3 and in ZMK main at 4de3133);
+      turn this off if a newer ZMK fails to link it.
 
 config ZMK_STATUS_ADV_CENTRAL_SIDE
     string "Physical side of central device in split keyboard"
