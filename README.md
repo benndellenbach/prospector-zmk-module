@@ -1,3 +1,41 @@
+# Tandem ZMK module
+
+**This is the keyboard side of [Tandem for ZMK](https://github.com/benndellenbach), an Android app that shows your ZMK keyboard's live layer, modifiers, connection and batteries on a phone.** It is a fork of [t-ogura/prospector-zmk-module](https://github.com/t-ogura/prospector-zmk-module) (MIT), branched from tag v2.2.3, with the Tandem patches on two branches: `tandem` for ZMK v0.3 and `tandem-main` for ZMK main (Zephyr 4.1, checked against commit 4de3133). Everything below the line is the upstream README, kept as it is.
+
+Use this module instead of the upstream one if you want Tandem to show everything. The broadcast format is the same as upstream, so Prospector scanner devices keep working too.
+
+## What the Tandem patches add
+
+| Patch | What it does |
+|---|---|
+| 1 | Reports which output ZMK has selected (USB or Bluetooth) in the status flags, so the app knows where you are typing. |
+| 2 | Sends a short burst of packets when a modifier changes, so held modifiers show up quickly. |
+| 3 | Caps Word on or off in status flag bit 0 (ZMK's caps word has no event of its own; `src/behaviors/tandem_caps_word.c`). |
+| 5 | Self-heal: if no status packet goes out for `CONFIG_ZMK_STATUS_ADV_SELF_HEAL_MS` (default 30 s, 0 = off), the broadcast restarts itself. New behaviour `&tandem_reset` (action 0 restarts the broadcast, action 1 resets the dongle). |
+| 6 | A split half whose link is down is sent as 0, so the app shows it as dropped. |
+
+## Using it
+
+In your keyboard's `config/west.yml`:
+
+```yaml
+manifest:
+  remotes:
+    - name: tandem
+      url-base: https://github.com/benndellenbach
+  projects:
+    - name: prospector-zmk-module
+      remote: tandem
+      revision: tandem # tandem-main if your ZMK is main
+      path: modules/prospector-zmk-module
+```
+
+The project keeps the name `prospector-zmk-module` and the same path, so the Zephyr module name and every `CONFIG_ZMK_STATUS_ADV_...` option in your `.conf` stay exactly as in the upstream instructions. Only the split central (or the dongle) broadcasts.
+
+Setup for the whole app, step by step: see SETUP.md in the Tandem for ZMK app.
+
+---
+
 # Prospector ZMK Module
 
 ZMK module for Prospector status display devices.

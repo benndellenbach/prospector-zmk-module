@@ -578,7 +578,14 @@ static void prospector_ble_connected(struct bt_conn *conn, uint8_t err) {
 #if IS_ENABLED(CONFIG_ZMK_SPLIT_ROLE_CENTRAL)
     struct bt_conn_info info;
     if (bt_conn_get_info(conn, &info) < 0) return;
-    if (info.role != BT_CONN_ROLE_CENTRAL) return; // host-side conn, not split
+    if (info.role != BT_CONN_ROLE_CENTRAL) {
+        // Host-side conn (a PC connected). Tandem patch 5: re-check the advertising
+        // mode soon instead of waiting for the next regular tick.
+        if (adv_started) {
+            k_work_reschedule(&adv_work, K_MSEC(200));
+        }
+        return;
+    }
     // Re-evaluate adv params now that connectivity changed.
     if (adv_started) {
         k_work_cancel_delayable(&adv_work);
@@ -593,6 +600,11 @@ static void prospector_ble_disconnected(struct bt_conn *conn, uint8_t reason) {
         bt_le_adv_stop();
         prospector_adv_active = false;
         LOG_INF("📡 Disconnect detected - stopped own ADV for ZMK handoff");
+    }
+    // Tandem patch 5: re-check soon (after ZMK has had 200 ms to restart its own
+    // advertising), instead of waiting up to a full idle interval.
+    if (adv_started) {
+        k_work_reschedule(&adv_work, K_MSEC(200));
     }
 }
 
@@ -617,6 +629,35 @@ static int peripheral_battery_listener(const zmk_event_t *eh) {
         }
     }
     return ZMK_EV_EVENT_BUBBLE;
+}
+#endif
+
+#if IS_ENABLED(CONFIG_ZMK_STATUS_ADV_TANDEM_LINK_CHECK)
+// Tandem patch 6: report 0 for a half whose split link is not up.
+// peripheral_batteries[] keeps the last level each half reported. ZMK v0.3 queues a 0
+// on a clean disconnect, but if that event is lost (or a slot is still CONNECTING after
+// a reconnect) the old level would be broadcast as if the half were there. So each
+// payload asks the connection table which slots really have a connected link.
+// peripheral_slot_index_for_conn() is defined in ZMK's split/bluetooth/central.c
+// (not static there, but not in a header), so it is declared here.
+extern int peripheral_slot_index_for_conn(struct bt_conn *conn);
+
+static void tandem_mark_live_slot(struct bt_conn *conn, void *user_data) {
+    uint8_t *live = user_data;
+    struct bt_conn_info info;
+    if (bt_conn_get_info(conn, &info) < 0) return;
+    if (info.state != BT_CONN_STATE_CONNECTED) return;
+    if (info.role != BT_CONN_ROLE_CENTRAL) return; // a PC link, not a split half
+    int idx = peripheral_slot_index_for_conn(conn);
+    if (idx >= 0 && idx < 3) {
+        *live |= BIT(idx);
+    }
+}
+
+static uint8_t tandem_live_slots(void) {
+    uint8_t live = 0;
+    bt_conn_foreach(BT_CONN_TYPE_LE, tandem_mark_live_slot, &live);
+    return live;
 }
 #endif
 
@@ -835,10 +876,21 @@ static void build_manufacturer_payload(void) {
 #define CONFIG_ZMK_STATUS_ADV_RIGHT_PERIPHERAL 1
 #endif
 
-    // Get peripheral batteries using configurable indices
-    uint8_t half_battery = peripheral_batteries[CONFIG_ZMK_STATUS_ADV_HALF_PERIPHERAL];
-    uint8_t aux1_battery = peripheral_batteries[CONFIG_ZMK_STATUS_ADV_AUX1_PERIPHERAL];
-    uint8_t aux2_battery = peripheral_batteries[CONFIG_ZMK_STATUS_ADV_AUX2_PERIPHERAL];
+    // Get peripheral batteries using configurable indices.
+    // Tandem patch 6: a slot without a connected link reports 0 (the app shows it dropped).
+    uint8_t levels[3];
+    memcpy(levels, peripheral_batteries, sizeof(levels));
+#if IS_ENABLED(CONFIG_ZMK_STATUS_ADV_TANDEM_LINK_CHECK)
+    uint8_t live = tandem_live_slots();
+    for (int i = 0; i < 3; i++) {
+        if (!(live & BIT(i))) {
+            levels[i] = 0;
+        }
+    }
+#endif
+    uint8_t half_battery = levels[CONFIG_ZMK_STATUS_ADV_HALF_PERIPHERAL];
+    uint8_t aux1_battery = levels[CONFIG_ZMK_STATUS_ADV_AUX1_PERIPHERAL];
+    uint8_t aux2_battery = levels[CONFIG_ZMK_STATUS_ADV_AUX2_PERIPHERAL];
 
     /*
      * Scanner display mapping:
@@ -863,9 +915,9 @@ static void build_manufacturer_payload(void) {
         // in the Aux1 slot.
         uint8_t central_battery = battery_level;
         manufacturer_data.battery_level =                          // Left arc
-            peripheral_batteries[CONFIG_ZMK_STATUS_ADV_LEFT_PERIPHERAL];
+            levels[CONFIG_ZMK_STATUS_ADV_LEFT_PERIPHERAL];
         manufacturer_data.peripheral_battery[0] =                  // Right arc
-            peripheral_batteries[CONFIG_ZMK_STATUS_ADV_RIGHT_PERIPHERAL];
+            levels[CONFIG_ZMK_STATUS_ADV_RIGHT_PERIPHERAL];
         manufacturer_data.peripheral_battery[1] = central_battery; // Aux1 = central itself
         manufacturer_data.peripheral_battery[2] = aux2_battery;    // Aux2
     } else {
@@ -1014,6 +1066,52 @@ static void build_manufacturer_payload(void) {
 // the ADV set, ZMK gets -EALREADY and has NO retry mechanism.
 // =====================================================================
 
+// =====================================================================
+// Tandem patch 5: self-heal.
+// The dongle shares one advertising slot with ZMK and switches between three modes
+// (piggyback, own non-connectable, connectable proxy). If a switch fails and keeps
+// failing (for example a piggyback update that returns an error other than -EAGAIN on
+// every tick), nothing is broadcast until the dongle is reset, while typing still works.
+// Each tick now notes whether a broadcast actually went out. After
+// CONFIG_ZMK_STATUS_ADV_SELF_HEAL_MS with none, advertising is stopped and the mode
+// flags cleared, so the next tick starts from scratch (the connectable proxy keeps
+// PCs able to reconnect, as before). 0 turns it off.
+// =====================================================================
+#ifndef CONFIG_ZMK_STATUS_ADV_SELF_HEAL_MS
+#define CONFIG_ZMK_STATUS_ADV_SELF_HEAL_MS 30000
+#endif
+
+static bool tandem_tick_ok = false;      // a broadcast went out during this tick
+static uint32_t tandem_last_ok_ms = 0;   // uptime of the last tick that broadcast
+static uint32_t tandem_heal_count = 0;
+
+static void tandem_adv_reset_state(void) {
+    bt_le_adv_stop();
+    prospector_adv_active = false;
+    prospector_adv_connectable = false;
+    zmk_adv_was_active = false;
+}
+
+// Called once at the end of each tick. Returns true when it restarted advertising.
+static bool tandem_heal_check(void) {
+    uint32_t now = k_uptime_get_32();
+    if (tandem_tick_ok || tandem_last_ok_ms == 0) {
+        tandem_last_ok_ms = now;
+        return false;
+    }
+    if (CONFIG_ZMK_STATUS_ADV_SELF_HEAL_MS == 0 ||
+        (now - tandem_last_ok_ms) < CONFIG_ZMK_STATUS_ADV_SELF_HEAL_MS) {
+        return false;
+    }
+    tandem_heal_count++;
+    LOG_WRN("Tandem self-heal %u: no broadcast for %u ms, restarting advertising",
+            tandem_heal_count, now - tandem_last_ok_ms);
+    tandem_adv_reset_state();
+    tandem_last_ok_ms = now; // the next attempt waits another full window
+    atomic_set(&burst_remaining, BURST_COUNT);
+    return true;
+}
+
 static void adv_work_handler(struct k_work *work) {
 #if IS_ENABLED(CONFIG_ZMK_SPLIT) && !IS_ENABLED(CONFIG_ZMK_SPLIT_ROLE_CENTRAL)
     // Peripheral: don't interfere with split communication
@@ -1021,6 +1119,7 @@ static void adv_work_handler(struct k_work *work) {
 #endif
 
     build_manufacturer_payload();
+    tandem_tick_ok = false; // Tandem patch 5
 
     // Evaluate split connectivity once per handler run: the on-demand
     // bt_conn_foreach walk is cheap but not free, and a single snapshot
@@ -1100,7 +1199,9 @@ static void adv_work_handler(struct k_work *work) {
                 err = bt_le_adv_update_data(prospector_ad, ARRAY_SIZE(prospector_ad),
                                             NULL, 0);
             }
-            if (err == -EAGAIN) {
+            if (err == 0) {
+                tandem_tick_ok = true; // Tandem patch 5
+            } else if (err == -EAGAIN) {
                 // ADV stopped externally (PC connected through proxy, or ZMK took over)
                 prospector_adv_active = false;
                 LOG_INF("📡 Own ADV stopped externally (connection established?)");
@@ -1124,6 +1225,7 @@ static void adv_work_handler(struct k_work *work) {
 #endif
 
         if (err == 0) {
+            tandem_tick_ok = true; // Tandem patch 5
             if (!zmk_adv_was_active) {
                 LOG_INF("📡 Piggyback active (ZMK advertising)");
                 zmk_adv_was_active = true;
@@ -1141,6 +1243,7 @@ static void adv_work_handler(struct k_work *work) {
                                       prospector_ad, ARRAY_SIZE(prospector_ad),
                                       NULL, 0);
                 if (err == 0) {
+                    tandem_tick_ok = true; // Tandem patch 5
                     prospector_adv_active = true;
                     prospector_adv_connectable = false;
                     LOG_INF("📡 BURST ADV (split partial, %dms window)",
@@ -1154,6 +1257,7 @@ static void adv_work_handler(struct k_work *work) {
                                       prospector_ad, ARRAY_SIZE(prospector_ad),
                                       NULL, 0);
                 if (err == 0) {
+                    tandem_tick_ok = true; // Tandem patch 5
                     prospector_adv_active = true;
                     prospector_adv_connectable = false;
                     LOG_INF("📡 MODE 2: Non-connectable ADV (profile connected)");
@@ -1176,6 +1280,7 @@ static void adv_work_handler(struct k_work *work) {
                                       NULL, 0);
 #endif
                 if (err == 0) {
+                    tandem_tick_ok = true; // Tandem patch 5
                     prospector_adv_active = true;
                     prospector_adv_connectable = true;
                     LOG_INF("📡 Connectable proxy ADV (profile not connected)");
@@ -1186,6 +1291,12 @@ static void adv_work_handler(struct k_work *work) {
         } else {
             LOG_WRN("📡 Piggyback update error: %d", err);
         }
+    }
+
+    // Tandem patch 5: nothing broadcast for too long? Start over in 100 ms.
+    if (tandem_heal_check()) {
+        k_work_schedule(&adv_work, K_MSEC(100));
+        return;
     }
 
     // Check if we're in burst mode (high-priority event)
@@ -1348,6 +1459,21 @@ int zmk_status_advertisement_stop(void) {
         zmk_adv_was_active = false;
         LOG_INF("Stopped Prospector status updates");
     }
+    return 0;
+}
+
+// Tandem patch 5: start the broadcast over from scratch (the &tandem_reset key with
+// action 0 calls this). Same as the self-heal, but at once.
+int zmk_status_advertisement_restart(void) {
+    if (!adv_started) {
+        return -ENODEV;
+    }
+    k_work_cancel_delayable(&adv_work);
+    tandem_adv_reset_state();
+    tandem_last_ok_ms = 0;
+    atomic_set(&burst_remaining, BURST_COUNT);
+    k_work_schedule(&adv_work, K_MSEC(100));
+    LOG_INF("Tandem: status broadcast restarted by key");
     return 0;
 }
 

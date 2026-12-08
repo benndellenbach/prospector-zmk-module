@@ -151,6 +151,27 @@ config ZMK_STATUS_ADV_ACTIVITY_TIMEOUT_MS
       Can be set up to 300000ms (5 minutes) for extended active periods.
       5000ms = 5 seconds default prevents frequent mode switching during brief pauses.
 
+config ZMK_STATUS_ADV_SELF_HEAL_MS
+    int "Tandem: restart advertising after this long without a broadcast"
+    range 0 600000
+    default 30000
+    depends on ZMK_STATUS_ADVERTISEMENT
+    help
+      Tandem patch 5. If no status broadcast has gone out for this many milliseconds
+      (every advertising call failed), stop advertising and start over from scratch.
+      0 turns the self-heal off.
+
+config ZMK_STATUS_ADV_TANDEM_LINK_CHECK
+    bool "Tandem: report 0 for a split half whose link is down"
+    default y
+    depends on ZMK_STATUS_ADVERTISEMENT && ZMK_SPLIT_BLE && ZMK_SPLIT_ROLE_CENTRAL
+    help
+      Tandem patch 6. Each broadcast checks which split peripherals have a connected
+      link and sends 0 for the others instead of their last battery level, so the
+      Tandem app shows a dropped half. Uses peripheral_slot_index_for_conn() from
+      ZMK's split central (present in ZMK v0.3 and in ZMK main at 4de3133);
+      turn this off if a newer ZMK fails to link it.
+
 config ZMK_STATUS_ADV_CENTRAL_SIDE
     string "Physical side of central device in split keyboard"
     default "RIGHT"
