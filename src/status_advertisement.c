@@ -128,6 +128,11 @@ static bool is_active = false;
 #define BURST_COUNT 5           // Number of advertisements per burst
 #define BURST_INTERVAL_MS 15    // Interval between burst advertisements
 static atomic_t burst_remaining = ATOMIC_INIT(0);
+// Tandem patch 6: after a layer change, repeat the burst a few times so one missed burst
+// (radio busy with host + split) cannot leave the app on a stale layer.
+#define TANDEM_LAYER_REPEATS 4
+#define TANDEM_LAYER_REPEAT_GAP_MS 350
+static atomic_t tandem_layer_repeats = ATOMIC_INIT(0);
 
 // Latest layer state for accurate tracking (unused currently)
 // static uint8_t latest_layer = 0;
@@ -217,6 +222,10 @@ static int layer_changed_listener(const zmk_event_t *eh) {
         LOG_DBG("🔄 Layer %d %s - triggering burst advertisement (%d×%dms)",
                 ev->layer, ev->state ? "activated" : "deactivated",
                 BURST_COUNT, BURST_INTERVAL_MS);
+        // Tandem patch 6: a layer change is activity, so we stay in fast mode after release
+        last_activity_time = k_uptime_get_32();
+        is_active = true;
+        atomic_set(&tandem_layer_repeats, TANDEM_LAYER_REPEATS);
         if (adv_started) {
             atomic_set(&burst_remaining, BURST_COUNT);
             k_work_cancel_delayable(&adv_work);
@@ -369,6 +378,14 @@ static uint8_t get_active_profile_slot(void) {
 // Helper function to determine current update interval
 static uint32_t get_current_update_interval(void) {
     uint32_t now = k_uptime_get_32();
+
+    // Tandem patch 6: holding a layer is activity; never drop to idle while one is held
+#if IS_ENABLED(CONFIG_ZMK_SPLIT_ROLE_CENTRAL) || !IS_ENABLED(CONFIG_ZMK_SPLIT)
+    if (zmk_keymap_highest_layer_active() > 0) {
+        last_activity_time = now;
+        is_active = true;
+    }
+#endif
 
     // Check if we should transition from active to idle
     if (is_active && (now - last_activity_time) > ACTIVITY_TIMEOUT_MS) {
@@ -1305,6 +1322,14 @@ static void adv_work_handler(struct k_work *work) {
         atomic_dec(&burst_remaining);
         LOG_DBG("⚡ Burst advertisement %d/%d", BURST_COUNT - remaining + 1, BURST_COUNT);
         k_work_schedule(&adv_work, K_MSEC(BURST_INTERVAL_MS));
+        return;
+    }
+
+    // Tandem patch 6: repeat the layer burst a few times, spaced out
+    if (atomic_get(&tandem_layer_repeats) > 0) {
+        atomic_dec(&tandem_layer_repeats);
+        atomic_set(&burst_remaining, BURST_COUNT);
+        k_work_schedule(&adv_work, K_MSEC(TANDEM_LAYER_REPEAT_GAP_MS));
         return;
     }
 
