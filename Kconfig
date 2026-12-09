@@ -693,3 +693,10 @@ config PROSPECTOR_DEBUG_WIDGET
       Shows sensor status, battery monitoring info, and system debug messages.
       Positioned in modifier area when no modifier keys are active.
       ENABLE for development and debugging, DISABLE for production use.
+config TANDEM_REMOTE_INPUT
+    bool "Tandem remote input (phone keys and mouse through the dongle)"
+    default n
+    depends on ZMK_BLE
+    help
+      Test branch. Adds a small GATT service the Tandem app writes keys and mouse moves to.
+      The phone pairs like any host. Raise CONFIG_BT_MAX_CONN and CONFIG_BT_MAX_PAIRED by one.

@@ -29,6 +29,11 @@ if(CONFIG_DT_HAS_ZMK_BEHAVIOR_TANDEM_RESET_ENABLED)
         target_sources(app PRIVATE src/behaviors/tandem_reset.c)
 endif()
 
+# Tandem remote input (test branch): phone to dongle keys and mouse.
+if(CONFIG_TANDEM_REMOTE_INPUT)
+        target_sources(app PRIVATE src/tandem_remote.c)
+endif()
+
 # Add scanner mode support.
 # status_scanner.c = BLE receive layer, scanner_core.c = keyboard state.
 # Both are shield-agnostic and shared by every scanner shield.
