@@ -36,7 +36,154 @@ static const struct bt_uuid_128 tr_status = BT_UUID_INIT_128(TR_UUID(4));
 #define TR_VERSION 1
 
 static uint32_t held[TR_MAX_HELD];
-static uint8_t mouse_buttons_sent;
+
+/*
+ * Mouse output. The write handler only adds movement up; one work item sends it. A busy host
+ * link then never holds up the Bluetooth receive thread, and movement that waited goes out as
+ * one combined report instead of a backlog of old ones. A new segment starts when the buttons
+ * change, so a click or a drag keeps its order.
+ */
+#define TR_SEGMENTS 8
+#define TR_PACE_MS 8
+#define TR_QUEUE_POLL_MS 4
+#define TR_QUEUE_WAIT_MS 200
+#define TR_FAIL_DROP_MS 500
+
+struct tr_segment {
+	int32_t dx, dy, wheel;
+	uint8_t buttons;
+};
+
+static struct tr_segment segs[TR_SEGMENTS];
+static uint8_t seg_head, seg_count;
+static uint8_t buttons_queued; /* newest button state received */
+static uint8_t mouse_buttons_sent; /* button state applied to the HID report; work item only */
+static struct k_spinlock seg_lock;
+
+#if IS_ENABLED(CONFIG_ZMK_BLE)
+/* ZMK's queue of mouse reports waiting for the host's Bluetooth link (app/src/hog.c). */
+extern struct k_msgq zmk_hog_mouse_msgq;
+#endif
+
+static void mouse_work_cb(struct k_work *work);
+static K_WORK_DELAYABLE_DEFINE(mouse_work, mouse_work_cb);
+
+static void mouse_enqueue(uint8_t buttons, int16_t dx, int16_t dy, int8_t wheel)
+{
+	k_spinlock_key_t key = k_spin_lock(&seg_lock);
+	struct tr_segment *s = NULL;
+
+	if (seg_count) {
+		s = &segs[(seg_head + seg_count - 1) % TR_SEGMENTS];
+		if (s->buttons != buttons && seg_count < TR_SEGMENTS) {
+			s = NULL;
+		}
+	}
+	if (!s) {
+		s = &segs[(seg_head + seg_count) % TR_SEGMENTS];
+		*s = (struct tr_segment){0};
+		seg_count++;
+	}
+	s->buttons = buttons;
+	s->dx += dx;
+	s->dy += dy;
+	s->wheel += wheel;
+	buttons_queued = buttons;
+	k_spin_unlock(&seg_lock, key);
+
+	/* Does nothing when a send is already scheduled, which keeps the pace. */
+	k_work_schedule(&mouse_work, K_NO_WAIT);
+}
+
+static void mouse_work_cb(struct k_work *work)
+{
+	static int64_t waiting_since, failing_since;
+	int64_t now = k_uptime_get();
+
+#if IS_ENABLED(CONFIG_ZMK_BLE)
+	/* The host has not taken the last report yet: keep adding up instead of queueing more. */
+	if (k_msgq_num_used_get(&zmk_hog_mouse_msgq) > 0) {
+		if (!waiting_since) {
+			waiting_since = now;
+		}
+		/* Not for ever: a report left behind by a lost host only moves on a new send. */
+		if (now - waiting_since < TR_QUEUE_WAIT_MS) {
+			k_work_reschedule(&mouse_work, K_MSEC(TR_QUEUE_POLL_MS));
+			return;
+		}
+	}
+	waiting_since = 0;
+#endif
+
+	k_spinlock_key_t key = k_spin_lock(&seg_lock);
+
+	if (!seg_count) {
+		k_spin_unlock(&seg_lock, key);
+		return;
+	}
+	struct tr_segment *s = &segs[seg_head];
+	int16_t x = CLAMP(s->dx, -INT16_MAX, INT16_MAX);
+	int16_t y = CLAMP(s->dy, -INT16_MAX, INT16_MAX);
+	int16_t w = CLAMP(s->wheel, -INT16_MAX, INT16_MAX);
+	uint8_t buttons = s->buttons;
+
+	s->dx -= x;
+	s->dy -= y;
+	s->wheel -= w;
+	k_spin_unlock(&seg_lock, key);
+
+	uint8_t changed = buttons ^ mouse_buttons_sent;
+
+	if (changed & buttons) {
+		zmk_hid_mouse_buttons_press(changed & buttons);
+	}
+	if (changed & mouse_buttons_sent) {
+		zmk_hid_mouse_buttons_release(changed & mouse_buttons_sent);
+	}
+	mouse_buttons_sent = buttons;
+	zmk_hid_mouse_movement_set(x, y);
+	zmk_hid_mouse_scroll_set(0, w);
+	int err = zmk_endpoint_send_mouse_report();
+
+	zmk_hid_mouse_movement_set(0, 0);
+	zmk_hid_mouse_scroll_set(0, 0);
+
+	bool give_up = false;
+
+	if (err) {
+		if (!failing_since) {
+			failing_since = now;
+		}
+		give_up = now - failing_since >= TR_FAIL_DROP_MS;
+	} else {
+		failing_since = 0;
+	}
+
+	key = k_spin_lock(&seg_lock);
+	s = &segs[seg_head];
+	if (err) {
+		/* Not sent: keep the movement. With no host for a while, drop it, not the buttons. */
+		s->dx = give_up ? 0 : s->dx + x;
+		s->dy = give_up ? 0 : s->dy + y;
+		s->wheel = give_up ? 0 : s->wheel + w;
+	}
+	if ((!err || give_up) && !s->dx && !s->dy && !s->wheel) {
+		/* A newer button state may have been merged in when the list was full. */
+		if (s->buttons == buttons || give_up) {
+			seg_head = (seg_head + 1) % TR_SEGMENTS;
+			seg_count--;
+		}
+	}
+	bool more = seg_count > 0;
+
+	k_spin_unlock(&seg_lock, key);
+	if (give_up) {
+		failing_since = 0;
+	}
+	if (more) {
+		k_work_reschedule(&mouse_work, K_MSEC(TR_PACE_MS));
+	}
+}
 
 static void held_add(uint32_t code)
 {
@@ -70,10 +217,8 @@ static void release_all(void)
 			held[i] = 0;
 		}
 	}
-	if (mouse_buttons_sent) {
-		zmk_hid_mouse_buttons_release(mouse_buttons_sent);
-		zmk_endpoint_send_mouse_report();
-		mouse_buttons_sent = 0;
+	if (buttons_queued) {
+		mouse_enqueue(0, 0, 0, 0);
 	}
 }
 
@@ -120,20 +265,7 @@ static ssize_t write_mouse(struct bt_conn *conn, const struct bt_gatt_attr *attr
 	int16_t dx = (int16_t)sys_get_le16(&b[1]);
 	int16_t dy = (int16_t)sys_get_le16(&b[3]);
 	int8_t wheel = (int8_t)b[5];
-	uint8_t changed = buttons ^ mouse_buttons_sent;
-
-	if (changed & buttons) {
-		zmk_hid_mouse_buttons_press(changed & buttons);
-	}
-	if (changed & mouse_buttons_sent) {
-		zmk_hid_mouse_buttons_release(changed & mouse_buttons_sent);
-	}
-	mouse_buttons_sent = buttons;
-	zmk_hid_mouse_movement_set(dx, dy);
-	zmk_hid_mouse_scroll_set(0, wheel);
-	zmk_endpoint_send_mouse_report();
-	zmk_hid_mouse_movement_set(0, 0);
-	zmk_hid_mouse_scroll_set(0, 0);
+	mouse_enqueue(buttons, dx, dy, wheel);
 	return len;
 }
 
