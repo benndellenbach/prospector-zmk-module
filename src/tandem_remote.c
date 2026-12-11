@@ -185,6 +185,51 @@ static void mouse_work_cb(struct k_work *work)
 	}
 }
 
+/*
+ * The phone's connection, noted when it reads the status or writes. Used to ask for a link with
+ * no peripheral latency (the phone sends to us, so skipped check-ins delay it; ZMK's default
+ * asks every host for 30), and so that only the phone leaving releases what it holds.
+ */
+static struct bt_conn *remote_conn;
+static struct k_spinlock conn_lock;
+
+static void param_work_cb(struct k_work *work)
+{
+	k_spinlock_key_t key = k_spin_lock(&conn_lock);
+	struct bt_conn *conn = remote_conn ? bt_conn_ref(remote_conn) : NULL;
+
+	k_spin_unlock(&conn_lock, key);
+	if (!conn) {
+		return;
+	}
+	/* 7.5 to 15 ms, no latency, 4 s timeout. Sent now, or in place of the default at 5 s. */
+	int err = bt_conn_le_param_update(conn, BT_LE_CONN_PARAM(6, 12, 0, 400));
+
+	if (err) {
+		LOG_WRN("tandem remote: link parameter request failed (%d)", err);
+	}
+	bt_conn_unref(conn);
+}
+
+static K_WORK_DEFINE(param_work, param_work_cb);
+
+static void claim(struct bt_conn *conn)
+{
+	k_spinlock_key_t key = k_spin_lock(&conn_lock);
+	struct bt_conn *old = remote_conn;
+
+	if (old == conn) {
+		k_spin_unlock(&conn_lock, key);
+		return;
+	}
+	remote_conn = bt_conn_ref(conn);
+	k_spin_unlock(&conn_lock, key);
+	if (old) {
+		bt_conn_unref(old);
+	}
+	k_work_submit(&param_work);
+}
+
 static void held_add(uint32_t code)
 {
 	for (int i = 0; i < TR_MAX_HELD; i++) {
@@ -237,6 +282,8 @@ static ssize_t write_key(struct bt_conn *conn, const struct bt_gatt_attr *attr, 
 	uint32_t code = sys_get_le32(b);
 	bool down = b[4] != 0;
 
+	claim(conn);
+
 	if (code == 0) {
 		return BT_GATT_ERR(BT_ATT_ERR_VALUE_NOT_ALLOWED);
 	}
@@ -265,6 +312,7 @@ static ssize_t write_mouse(struct bt_conn *conn, const struct bt_gatt_attr *attr
 	int16_t dx = (int16_t)sys_get_le16(&b[1]);
 	int16_t dy = (int16_t)sys_get_le16(&b[3]);
 	int8_t wheel = (int8_t)b[5];
+	claim(conn);
 	mouse_enqueue(buttons, dx, dy, wheel);
 	return len;
 }
@@ -274,6 +322,8 @@ static ssize_t read_status(struct bt_conn *conn, const struct bt_gatt_attr *attr
 			   uint16_t len, uint16_t offset)
 {
 	uint8_t v[2] = {TR_VERSION, 0};
+
+	claim(conn);
 
 	return bt_gatt_attr_read(conn, attr, buf, len, offset, v, sizeof(v));
 }
@@ -293,8 +343,18 @@ static void connected(struct bt_conn *conn, uint8_t err)
 
 static void disconnected(struct bt_conn *conn, uint8_t reason)
 {
-	LOG_INF("tandem remote: disconnected (0x%02x), releasing held keys", reason);
+	k_spinlock_key_t key = k_spin_lock(&conn_lock);
+
+	/* This runs for every connection: a half or a PC leaving is none of our business. */
+	if (conn != remote_conn) {
+		k_spin_unlock(&conn_lock, key);
+		return;
+	}
+	remote_conn = NULL;
+	k_spin_unlock(&conn_lock, key);
+	LOG_INF("tandem remote: phone disconnected (0x%02x), releasing held keys", reason);
 	release_all();
+	bt_conn_unref(conn);
 }
 
 static void security_changed(struct bt_conn *conn, bt_security_t level, enum bt_security_err err)
