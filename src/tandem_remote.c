@@ -21,6 +21,9 @@
 
 #include <zmk/ble.h>
 #include <zmk/endpoints.h>
+#if IS_ENABLED(CONFIG_ZMK_USB)
+#include <zmk/usb.h>
+#endif
 #include <zmk/events/keycode_state_changed.h>
 #include <zmk/hid.h>
 
@@ -319,11 +322,34 @@ static ssize_t write_mouse(struct bt_conn *conn, const struct bt_gatt_attr *attr
 	return len;
 }
 
-/* Status: 2 bytes. u8 version, u8 active profile. Read after connecting to confirm the service is there. */
+/*
+ * Status: 7 bytes, read by the phone while its card is open. u8 version, u8 selected profile,
+ * u8 output (0 USB, 1 Bluetooth, 0xFF none), u8 profiles connected (bit per profile),
+ * u8 profiles paired (bit per profile), u8 profile count, u8 a computer is on USB.
+ */
 static ssize_t read_status(struct bt_conn *conn, const struct bt_gatt_attr *attr, void *buf,
 			   uint16_t len, uint16_t offset)
 {
-	uint8_t v[2] = {TR_VERSION, 0};
+	enum zmk_transport selected = zmk_endpoint_get_selected().transport;
+	uint8_t v[7] = {TR_VERSION,
+			(uint8_t)zmk_ble_active_profile_index(),
+			selected == ZMK_TRANSPORT_USB ? 0 : selected == ZMK_TRANSPORT_BLE ? 1 : 0xFF,
+			0,
+			0,
+			ZMK_BLE_PROFILE_COUNT,
+			0};
+
+	for (int i = 0; i < ZMK_BLE_PROFILE_COUNT && i < 8; i++) {
+		if (zmk_ble_profile_is_connected(i)) {
+			v[3] |= BIT(i);
+		}
+		if (!zmk_ble_profile_is_open(i)) {
+			v[4] |= BIT(i);
+		}
+	}
+#if IS_ENABLED(CONFIG_ZMK_USB)
+	v[6] = zmk_usb_is_hid_ready() ? 1 : 0;
+#endif
 
 	claim(conn);
 
@@ -332,10 +358,12 @@ static ssize_t read_status(struct bt_conn *conn, const struct bt_gatt_attr *attr
 
 /*
  * Command: 2 bytes. u8 what, u8 value. 1 selects Bluetooth profile [value], 2 flips the output
- * between USB and Bluetooth. Run from the work queue, after letting go of anything the phone holds.
+ * between USB and Bluetooth, 3 sets it ([value] 0 USB, 1 Bluetooth). Run from the work queue,
+ * after letting go of anything the phone holds.
  */
 #define TR_CMD_PROFILE 1
 #define TR_CMD_OUTPUT 2
+#define TR_CMD_SET_OUTPUT 3
 
 static uint8_t command[2];
 
@@ -344,6 +372,9 @@ static void command_work_cb(struct k_work *work)
 	release_all();
 	if (command[0] == TR_CMD_PROFILE) {
 		zmk_ble_prof_select(command[1]);
+	} else if (command[0] == TR_CMD_SET_OUTPUT) {
+		zmk_endpoint_set_preferred_transport(command[1] == 0 ? ZMK_TRANSPORT_USB
+								     : ZMK_TRANSPORT_BLE);
 	} else {
 		zmk_endpoint_toggle_preferred_transport();
 	}
@@ -362,7 +393,8 @@ static ssize_t write_command(struct bt_conn *conn, const struct bt_gatt_attr *at
 	if (len != 2) {
 		return BT_GATT_ERR(BT_ATT_ERR_INVALID_ATTRIBUTE_LEN);
 	}
-	if ((b[0] != TR_CMD_PROFILE && b[0] != TR_CMD_OUTPUT) ||
+	if ((b[0] != TR_CMD_PROFILE && b[0] != TR_CMD_OUTPUT && b[0] != TR_CMD_SET_OUTPUT) ||
+	    (b[0] == TR_CMD_SET_OUTPUT && b[1] > 1) ||
 	    (b[0] == TR_CMD_PROFILE && b[1] >= ZMK_BLE_PROFILE_COUNT)) {
 		return BT_GATT_ERR(BT_ATT_ERR_VALUE_NOT_ALLOWED);
 	}
