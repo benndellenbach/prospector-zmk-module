@@ -700,3 +700,11 @@ config TANDEM_REMOTE_INPUT
     help
       Test branch. Adds a small GATT service the Tandem app writes keys and mouse moves to.
       The phone pairs like any host. Raise CONFIG_BT_MAX_CONN and CONFIG_BT_MAX_PAIRED by one.
+
+config TANDEM_REMOTE_REACHABLE
+    bool "Let the phone connect while a computer is connected"
+    default y
+    depends on TANDEM_REMOTE_INPUT && ZMK_STATUS_ADVERTISEMENT
+    help
+      Advertises connectable while no phone is using Remote, so it can switch profiles at any
+      time. Other paired computers may then stay connected too. Set to n to turn this off.

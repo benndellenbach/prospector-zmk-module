@@ -81,6 +81,10 @@ static uint8_t wpm_current_second_keys = 0;  // Keys in current second
 
 LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
 
+#if IS_ENABLED(CONFIG_TANDEM_REMOTE_REACHABLE)
+bool tandem_remote_connected(void);
+#endif
+
 #if IS_ENABLED(CONFIG_ZMK_STATUS_ADVERTISEMENT)
 
 // HYBRID APPROACH: Piggyback when disconnected, own ADV when connected
@@ -1183,9 +1187,16 @@ static void adv_work_handler(struct k_work *work) {
     active_connected = zmk_ble_active_profile_is_connected();
 #endif
 
+    // Tandem Remote: with a computer connected, the phone still has to be able to get in, so
+    // advertise connectable until a phone using Remote is connected.
+    bool open_for_phone = false;
+#if IS_ENABLED(CONFIG_TANDEM_REMOTE_REACHABLE)
+    open_for_phone = !tandem_remote_connected();
+#endif
+
     if (prospector_adv_active) {
         // Our ADV is running - check if type needs to change
-        bool need_connectable = !active_connected;
+        bool need_connectable = !active_connected || open_for_phone;
 
         if (need_connectable != prospector_adv_connectable) {
             // Profile state changed - switch ADV type
@@ -1268,7 +1279,7 @@ static void adv_work_handler(struct k_work *work) {
                 } else if (err != -EALREADY) {
                     LOG_WRN("Failed to start burst ADV: %d", err);
                 }
-            } else if (active_connected) {
+            } else if (active_connected && !open_for_phone) {
                 // Active profile connected → non-connectable (status display only)
                 err = bt_le_adv_start(&prospector_adv_params,
                                       prospector_ad, ARRAY_SIZE(prospector_ad),
@@ -1303,6 +1314,14 @@ static void adv_work_handler(struct k_work *work) {
                     LOG_INF("📡 Connectable proxy ADV (profile not connected)");
                 } else if (err != -EALREADY) {
                     LOG_WRN("Failed to start connectable proxy ADV: %d", err);
+                    /* No free connection for the phone: keep the status broadcast going. */
+                    if (active_connected &&
+                        bt_le_adv_start(&prospector_adv_params, prospector_ad,
+                                        ARRAY_SIZE(prospector_ad), NULL, 0) == 0) {
+                        tandem_tick_ok = true;
+                        prospector_adv_active = true;
+                        prospector_adv_connectable = false;
+                    }
                 }
             }
         } else {

@@ -19,6 +19,7 @@
 #include <zephyr/sys/byteorder.h>
 #include <zephyr/sys/util.h>
 
+#include <zmk/ble.h>
 #include <zmk/endpoints.h>
 #include <zmk/events/keycode_state_changed.h>
 #include <zmk/hid.h>
@@ -31,6 +32,7 @@ static const struct bt_uuid_128 tr_svc = BT_UUID_INIT_128(TR_UUID(1));
 static const struct bt_uuid_128 tr_key = BT_UUID_INIT_128(TR_UUID(2));
 static const struct bt_uuid_128 tr_mouse = BT_UUID_INIT_128(TR_UUID(3));
 static const struct bt_uuid_128 tr_status = BT_UUID_INIT_128(TR_UUID(4));
+static const struct bt_uuid_128 tr_command = BT_UUID_INIT_128(TR_UUID(5));
 
 #define TR_MAX_HELD 6
 #define TR_VERSION 1
@@ -328,13 +330,63 @@ static ssize_t read_status(struct bt_conn *conn, const struct bt_gatt_attr *attr
 	return bt_gatt_attr_read(conn, attr, buf, len, offset, v, sizeof(v));
 }
 
+/*
+ * Command: 2 bytes. u8 what, u8 value. 1 selects Bluetooth profile [value], 2 flips the output
+ * between USB and Bluetooth. Run from the work queue, after letting go of anything the phone holds.
+ */
+#define TR_CMD_PROFILE 1
+#define TR_CMD_OUTPUT 2
+
+static uint8_t command[2];
+
+static void command_work_cb(struct k_work *work)
+{
+	release_all();
+	if (command[0] == TR_CMD_PROFILE) {
+		zmk_ble_prof_select(command[1]);
+	} else {
+		zmk_endpoint_toggle_preferred_transport();
+	}
+}
+
+static K_WORK_DEFINE(command_work, command_work_cb);
+
+static ssize_t write_command(struct bt_conn *conn, const struct bt_gatt_attr *attr, const void *buf,
+			     uint16_t len, uint16_t offset, uint8_t flags)
+{
+	const uint8_t *b = buf;
+
+	if (offset) {
+		return BT_GATT_ERR(BT_ATT_ERR_INVALID_OFFSET);
+	}
+	if (len != 2) {
+		return BT_GATT_ERR(BT_ATT_ERR_INVALID_ATTRIBUTE_LEN);
+	}
+	if ((b[0] != TR_CMD_PROFILE && b[0] != TR_CMD_OUTPUT) ||
+	    (b[0] == TR_CMD_PROFILE && b[1] >= ZMK_BLE_PROFILE_COUNT)) {
+		return BT_GATT_ERR(BT_ATT_ERR_VALUE_NOT_ALLOWED);
+	}
+	command[0] = b[0];
+	command[1] = b[1];
+	k_work_submit(&command_work);
+	return len;
+}
+
+/* True while a phone that is using Remote is connected. */
+bool tandem_remote_connected(void)
+{
+	return remote_conn != NULL;
+}
+
 BT_GATT_SERVICE_DEFINE(tandem_remote_svc, BT_GATT_PRIMARY_SERVICE(&tr_svc),
 	BT_GATT_CHARACTERISTIC(&tr_key.uuid, BT_GATT_CHRC_WRITE | BT_GATT_CHRC_WRITE_WITHOUT_RESP,
 			       BT_GATT_PERM_WRITE_ENCRYPT, NULL, write_key, NULL),
 	BT_GATT_CHARACTERISTIC(&tr_mouse.uuid, BT_GATT_CHRC_WRITE | BT_GATT_CHRC_WRITE_WITHOUT_RESP,
 			       BT_GATT_PERM_WRITE_ENCRYPT, NULL, write_mouse, NULL),
 	BT_GATT_CHARACTERISTIC(&tr_status.uuid, BT_GATT_CHRC_READ, BT_GATT_PERM_READ_ENCRYPT,
-			       read_status, NULL, NULL));
+			       read_status, NULL, NULL),
+	BT_GATT_CHARACTERISTIC(&tr_command.uuid, BT_GATT_CHRC_WRITE, BT_GATT_PERM_WRITE_ENCRYPT,
+			       NULL, write_command, NULL));
 
 static void connected(struct bt_conn *conn, uint8_t err)
 {
