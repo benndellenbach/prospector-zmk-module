@@ -104,6 +104,9 @@ bool tandem_remote_connected(void);
 #endif
 
 static struct k_work_delayable adv_work;
+#if IS_ENABLED(CONFIG_ZMK_STATUS_ADV_OWN_SET)
+static void status_set_stop(void); // Tandem patch 7
+#endif
 static bool adv_started = false;
 static enum zmk_activity_state last_activity_state = ZMK_ACTIVITY_ACTIVE;
 
@@ -347,6 +350,9 @@ static int activity_state_listener(const zmk_event_t *eh) {
             bt_le_adv_stop();
             prospector_adv_active = false;
         }
+#if IS_ENABLED(CONFIG_ZMK_STATUS_ADV_OWN_SET)
+        status_set_stop();
+#endif
         zmk_adv_was_active = false;
     }
     // Handle wake from sleep - restart work handler
@@ -1102,12 +1108,80 @@ static void build_manufacturer_payload(void) {
 #define CONFIG_ZMK_STATUS_ADV_SELF_HEAL_MS 30000
 #endif
 
+// =====================================================================
+// Tandem patch 7: the status in its own advertising set.
+// With no host on the active profile, the status rode in the scan response of ZMK's
+// advertising (piggyback) or of the connectable proxy. Phones cache scan responses, so
+// Tandem kept hearing the keyboard but saw an old layer (Dec 15) until something made it
+// ask again. Here the status has its own non-connectable set, always with the data in
+// the advertisement itself, and ZMK's advertising slot only carries ZMK's data (plus the
+// connectable proxy when ZMK cannot advertise, for PCs and for the phone's Remote link).
+// =====================================================================
+#if IS_ENABLED(CONFIG_ZMK_STATUS_ADV_OWN_SET)
+static struct bt_le_ext_adv *status_set = NULL;
+static bool status_set_running = false;
+
+static const struct bt_le_adv_param status_set_params = {
+    .options = BT_LE_ADV_OPT_USE_IDENTITY, // non-connectable, non-scannable, legacy PDU
+    .interval_min = BT_GAP_ADV_FAST_INT_MIN_2, // 100ms
+    .interval_max = BT_GAP_ADV_FAST_INT_MAX_2, // 150ms
+};
+
+static void status_set_stop(void) {
+    if (status_set && status_set_running) {
+        bt_le_ext_adv_stop(status_set);
+    }
+    status_set_running = false;
+}
+
+// Puts the current status (or the name, every so often) into the set and makes sure it runs.
+static int status_set_send(bool send_name) {
+    int err;
+    if (!status_set) {
+        err = bt_le_ext_adv_create(&status_set_params, NULL, &status_set);
+        if (err) {
+            LOG_WRN("Tandem: status set create failed: %d", err);
+            status_set = NULL;
+            return err;
+        }
+    }
+    if (send_name) {
+        err = bt_le_ext_adv_set_data(status_set, name_ad, ARRAY_SIZE(name_ad), NULL, 0);
+    } else {
+        err = bt_le_ext_adv_set_data(status_set, prospector_ad, ARRAY_SIZE(prospector_ad), NULL, 0);
+    }
+    if (err) {
+        LOG_DBG("Tandem: status set data error: %d", err);
+        return err;
+    }
+    if (!status_set_running) {
+        err = bt_le_ext_adv_start(status_set, BT_LE_EXT_ADV_START_DEFAULT);
+        if (err == 0 || err == -EALREADY) {
+            status_set_running = true;
+            err = 0;
+            LOG_INF("📡 Tandem: status set running");
+        } else {
+            LOG_WRN("Tandem: status set start failed: %d", err);
+        }
+    }
+    return err;
+}
+#endif
+
 static bool tandem_tick_ok = false;      // a broadcast went out during this tick
 static uint32_t tandem_last_ok_ms = 0;   // uptime of the last tick that broadcast
 static uint32_t tandem_heal_count = 0;
 
 static void tandem_adv_reset_state(void) {
+#if IS_ENABLED(CONFIG_ZMK_STATUS_ADV_OWN_SET)
+    status_set_stop();
+    // Only stop the legacy slot if the proxy is ours; ZMK's own advertising stays.
+    if (prospector_adv_active) {
+        bt_le_adv_stop();
+    }
+#else
     bt_le_adv_stop();
+#endif
     prospector_adv_active = false;
     prospector_adv_connectable = false;
     zmk_adv_was_active = false;
@@ -1170,6 +1244,9 @@ static void adv_work_handler(struct k_work *work) {
                 prospector_adv_active = false;
                 LOG_DBG("📡 SILENT phase: yielded radio for split scan/connect");
             }
+#if IS_ENABLED(CONFIG_ZMK_STATUS_ADV_OWN_SET)
+            status_set_stop();
+#endif
             zmk_adv_was_active = false;
             // Wake at the start of the next BURST window.
             uint32_t until_burst = cycle_ms - phase;
@@ -1194,6 +1271,56 @@ static void adv_work_handler(struct k_work *work) {
     open_for_phone = !tandem_remote_connected();
 #endif
 
+#if IS_ENABLED(CONFIG_ZMK_STATUS_ADV_OWN_SET)
+    {
+        // Status: its own set, data always in the advertisement.
+        adv_cycle_counter++;
+        uint32_t name_interval = is_active ? NAME_ADV_INTERVAL_ACTIVE : NAME_ADV_INTERVAL_IDLE;
+        bool in_burst = (atomic_get(&burst_remaining) > 0);
+        bool send_name = !in_burst && (adv_cycle_counter % name_interval == 0) &&
+                         name_ad[1].data_len > 0;
+        if (status_set_send(send_name) == 0) {
+            tandem_tick_ok = true; // Tandem patch 5
+        }
+
+        // Connectability on ZMK's slot: the proxy only when someone must be able to
+        // connect (a PC on the active profile, or the phone's Remote link) and ZMK is
+        // not advertising itself (its start can fail with -EALREADY on a profile switch).
+        bool need_connectable = !active_connected || open_for_phone;
+        if (prospector_adv_active) {
+            if (!need_connectable || !split_ready) {
+                bt_le_adv_stop();
+                prospector_adv_active = false;
+                prospector_adv_connectable = false;
+                LOG_INF("📡 Tandem: proxy stopped");
+            }
+        } else if (need_connectable && split_ready) {
+#if KERNEL_VERSION_MAJOR >= 4
+            int perr = bt_le_adv_update_data(zmk_ad_restore, ARRAY_SIZE(zmk_ad_restore), NULL, 0);
+#else
+            int perr = bt_le_adv_update_data(NULL, 0, NULL, 0);
+#endif
+            if (perr == 0) {
+                zmk_adv_was_active = true; // ZMK is advertising; nothing to do
+            } else if (perr == -EAGAIN) {
+                zmk_adv_was_active = false;
+#if KERNEL_VERSION_MAJOR >= 4
+                perr = bt_le_adv_start(&proxy_connectable_params,
+                                       zmk_ad_restore, ARRAY_SIZE(zmk_ad_restore), NULL, 0);
+#else
+                perr = bt_le_adv_start(&proxy_connectable_params, NULL, 0, NULL, 0);
+#endif
+                if (perr == 0) {
+                    prospector_adv_active = true;
+                    prospector_adv_connectable = true;
+                    LOG_INF("📡 Tandem: connectable proxy (ZMK not advertising)");
+                } else if (perr != -EALREADY) {
+                    LOG_WRN("Tandem: proxy start failed: %d", perr);
+                }
+            }
+        }
+    }
+#else
     if (prospector_adv_active) {
         // Our ADV is running - check if type needs to change
         bool need_connectable = !active_connected || open_for_phone;
@@ -1328,6 +1455,8 @@ static void adv_work_handler(struct k_work *work) {
             LOG_WRN("📡 Piggyback update error: %d", err);
         }
     }
+
+#endif
 
     // Tandem patch 5: nothing broadcast for too long? Start over in 100 ms.
     if (tandem_heal_check()) {
