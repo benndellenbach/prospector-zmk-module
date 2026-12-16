@@ -151,6 +151,17 @@ config ZMK_STATUS_ADV_ACTIVITY_TIMEOUT_MS
       Can be set up to 300000ms (5 minutes) for extended active periods.
       5000ms = 5 seconds default prevents frequent mode switching during brief pauses.
 
+config ZMK_STATUS_ADV_OWN_SET
+    bool "Tandem: status in its own advertising set"
+    default y
+    depends on ZMK_STATUS_ADVERTISEMENT && BT_EXT_ADV
+    help
+      Send the status from a separate non-connectable advertising set with the data in the
+      advertisement itself, instead of sharing ZMK's advertising slot (where it sat in the
+      scan response whenever the active profile had no host, and phones then saw an old
+      layer). Needs BT_EXT_ADV with at least two advertising sets
+      (BT_EXT_ADV_MAX_ADV_SET=2, BT_CTLR_ADV_EXT, BT_CTLR_ADV_SET=2).
+
 config ZMK_STATUS_ADV_SELF_HEAL_MS
     int "Tandem: restart advertising after this long without a broadcast"
     range 0 600000
