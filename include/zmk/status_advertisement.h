@@ -90,7 +90,7 @@ struct zmk_status_adv_data {
 
 #define PROSPECTOR_MODULE_VERSION_MAJOR  2
 #define PROSPECTOR_MODULE_VERSION_MINOR  2
-#define PROSPECTOR_MODULE_VERSION_PATCH  3
+#define PROSPECTOR_MODULE_VERSION_PATCH  7
 #define PROSPECTOR_MODULE_VERSION_DEV    0  /* 0=release, 1=dev */
 
 #if PROSPECTOR_MODULE_VERSION_DEV
@@ -155,6 +155,12 @@ int zmk_status_advertisement_start(void);
  * @return 0 on success, negative error code on failure
  */
 int zmk_status_advertisement_stop(void);
+
+/**
+ * @brief Tandem patch 5: stop advertising and start the status broadcast over from scratch
+ * @return 0 on success, -ENODEV if the broadcast is not running
+ */
+int zmk_status_advertisement_restart(void);
 
 #ifdef __cplusplus
 }

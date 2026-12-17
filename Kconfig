@@ -151,6 +151,38 @@ config ZMK_STATUS_ADV_ACTIVITY_TIMEOUT_MS
       Can be set up to 300000ms (5 minutes) for extended active periods.
       5000ms = 5 seconds default prevents frequent mode switching during brief pauses.
 
+config ZMK_STATUS_ADV_OWN_SET
+    bool "Tandem: status in its own advertising set"
+    default y
+    depends on ZMK_STATUS_ADVERTISEMENT && BT_EXT_ADV
+    help
+      Send the status from a separate non-connectable advertising set with the data in the
+      advertisement itself, instead of sharing ZMK's advertising slot (where it sat in the
+      scan response whenever the active profile had no host, and phones then saw an old
+      layer). Needs BT_EXT_ADV with at least two advertising sets
+      (BT_EXT_ADV_MAX_ADV_SET=2, BT_CTLR_ADV_EXT, BT_CTLR_ADV_SET=2).
+
+config ZMK_STATUS_ADV_SELF_HEAL_MS
+    int "Tandem: restart advertising after this long without a broadcast"
+    range 0 600000
+    default 30000
+    depends on ZMK_STATUS_ADVERTISEMENT
+    help
+      Tandem patch 5. If no status broadcast has gone out for this many milliseconds
+      (every advertising call failed), stop advertising and start over from scratch.
+      0 turns the self-heal off.
+
+config ZMK_STATUS_ADV_TANDEM_LINK_CHECK
+    bool "Tandem: report 0 for a split half whose link is down"
+    default y
+    depends on ZMK_STATUS_ADVERTISEMENT && ZMK_SPLIT_BLE && ZMK_SPLIT_ROLE_CENTRAL
+    help
+      Tandem patch 6. Each broadcast checks which split peripherals have a connected
+      link and sends 0 for the others instead of their last battery level, so the
+      Tandem app shows a dropped half. Uses peripheral_slot_index_for_conn() from
+      ZMK's split central (present in ZMK v0.3 and in ZMK main at 4de3133);
+      turn this off if a newer ZMK fails to link it.
+
 config ZMK_STATUS_ADV_CENTRAL_SIDE
     string "Physical side of central device in split keyboard"
     default "RIGHT"
@@ -672,3 +704,18 @@ config PROSPECTOR_DEBUG_WIDGET
       Shows sensor status, battery monitoring info, and system debug messages.
       Positioned in modifier area when no modifier keys are active.
       ENABLE for development and debugging, DISABLE for production use.
+config TANDEM_REMOTE_INPUT
+    bool "Tandem remote input (phone keys and mouse through the dongle)"
+    default n
+    depends on ZMK_BLE
+    help
+      Test branch. Adds a small GATT service the Tandem app writes keys and mouse moves to.
+      The phone pairs like any host. Raise CONFIG_BT_MAX_CONN and CONFIG_BT_MAX_PAIRED by one.
+
+config TANDEM_REMOTE_REACHABLE
+    bool "Let the phone connect while a computer is connected"
+    default y
+    depends on TANDEM_REMOTE_INPUT && ZMK_STATUS_ADVERTISEMENT
+    help
+      Advertises connectable while no phone is using Remote, so it can switch profiles at any
+      time. Other paired computers may then stay connected too. Set to n to turn this off.
