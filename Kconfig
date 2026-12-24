@@ -720,6 +720,18 @@ config TANDEM_SPLIT_REPAIR
       Without it, resetting only one side leaves a link that shows batteries but passes no keys.
       The halves need CONFIG_BT_SMP_ALLOW_UNAUTH_OVERWRITE=y for the opposite case.
 
+config TANDEM_PHONE_SLOT
+    bool "Keep the last Bluetooth profile for the phone and pair it from Tandem"
+    default n
+    depends on TANDEM_REMOTE_INPUT
+    help
+      Raise CONFIG_BT_MAX_CONN and CONFIG_BT_MAX_PAIRED by one for the extra profile.
+
+config TANDEM_PHONE_SLOT_WINDOW_S
+    int "Seconds after power on in which a new phone may take the empty phone slot"
+    default 120
+    depends on TANDEM_PHONE_SLOT
+
 config TANDEM_REMOTE_REACHABLE
     bool "Let the phone connect while a computer is connected"
     default y

@@ -34,6 +34,11 @@ if(CONFIG_TANDEM_SPLIT_REPAIR)
 	target_sources(app PRIVATE src/split_repair.c)
 endif()
 
+# Tandem: the last Bluetooth profile is kept for the phone, paired from inside the app.
+if(CONFIG_TANDEM_PHONE_SLOT)
+	target_sources(app PRIVATE src/phone_slot.c)
+endif()
+
 # Tandem remote input (test branch): phone to dongle keys and mouse.
 if(CONFIG_TANDEM_REMOTE_INPUT)
         target_sources(app PRIVATE src/tandem_remote.c)
