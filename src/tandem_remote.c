@@ -20,6 +20,7 @@
 #include <zephyr/sys/util.h>
 
 #include <zmk/ble.h>
+#include <zmk/behavior.h>
 #include <zmk/endpoints.h>
 #if IS_ENABLED(CONFIG_ZMK_USB)
 #include <zmk/usb.h>
@@ -323,21 +324,37 @@ static ssize_t write_mouse(struct bt_conn *conn, const struct bt_gatt_attr *attr
 }
 
 /*
- * Status: 7 bytes, read by the phone while its card is open. u8 version, u8 selected profile,
+ * Status: 7 bytes or more, read by the phone while its card is open. u8 version, u8 selected profile,
  * u8 output (0 USB, 1 Bluetooth, 0xFF none), u8 profiles connected (bit per profile),
- * u8 profiles paired (bit per profile), u8 profile count, u8 a computer is on USB.
+ * u8 profiles paired (bit per profile), u8 profile count, u8 a computer is on USB. With dual
+ * mode the 8th byte is 1 (runs without the dongle) or 2 (runs on the dongle), otherwise 0. The 9th
+ * byte lists what this firmware can do, TR_CAN_* below, so the app never has to guess from the
+ * version. Apps that read fewer bytes ignore the rest.
  */
+#define TR_CAN_PHONE_SLOT BIT(0) /* the last profile is kept for the phone */
+#define TR_CAN_UNPAIR BIT(1)     /* command 5 */
+#define TR_CAN_MODE BIT(2)       /* command 4 */
+#define TR_CAN_EDIT_KEYS BIT(3)  /* ZMK Studio over Bluetooth, unlocked */
+#define TR_CAN                                                                                     \
+	(TR_CAN_UNPAIR | (IS_ENABLED(CONFIG_TANDEM_PHONE_SLOT) ? TR_CAN_PHONE_SLOT : 0) |          \
+	 (IS_ENABLED(CONFIG_ZMK_DUAL_MODE) ? TR_CAN_MODE : 0) |                                    \
+	 (IS_ENABLED(CONFIG_ZMK_STUDIO_TRANSPORT_BLE) && !IS_ENABLED(CONFIG_ZMK_STUDIO_LOCKING)    \
+		  ? TR_CAN_EDIT_KEYS                                                               \
+		  : 0))
+
 static ssize_t read_status(struct bt_conn *conn, const struct bt_gatt_attr *attr, void *buf,
 			   uint16_t len, uint16_t offset)
 {
 	enum zmk_transport selected = zmk_endpoint_get_selected().transport;
-	uint8_t v[7] = {TR_VERSION,
+	uint8_t v[9] = {TR_VERSION,
 			(uint8_t)zmk_ble_active_profile_index(),
 			selected == ZMK_TRANSPORT_USB ? 0 : selected == ZMK_TRANSPORT_BLE ? 1 : 0xFF,
 			0,
 			0,
 			ZMK_BLE_PROFILE_COUNT,
-			0};
+			0,
+			0,
+			TR_CAN};
 
 	for (int i = 0; i < ZMK_BLE_PROFILE_COUNT && i < 8; i++) {
 		if (zmk_ble_profile_is_connected(i)) {
@@ -349,6 +366,9 @@ static ssize_t read_status(struct bt_conn *conn, const struct bt_gatt_attr *attr
 	}
 #if IS_ENABLED(CONFIG_ZMK_USB)
 	v[6] = zmk_usb_is_hid_ready() ? 1 : 0;
+#endif
+#if IS_ENABLED(CONFIG_ZMK_DUAL_MODE)
+	v[7] = IS_ENABLED(CONFIG_ZMK_DUAL_MODE_STORE) ? 1 : 2;
 #endif
 
 	claim(conn);
@@ -364,14 +384,60 @@ static ssize_t read_status(struct bt_conn *conn, const struct bt_gatt_attr *attr
 #define TR_CMD_PROFILE 1
 #define TR_CMD_OUTPUT 2
 #define TR_CMD_SET_OUTPUT 3
+#define TR_CMD_MODE 4 /* 0 switch, 1 run without the dongle, 2 run on the dongle */
+#define TR_CMD_UNPAIR 5 /* forget the device in Bluetooth profile [value] */
+
+#if IS_ENABLED(CONFIG_ZMK_DUAL_MODE)
+/* Which one is running the keyboard right now. The answer is fixed per firmware image. */
+#define TR_MODE_NOW (IS_ENABLED(CONFIG_ZMK_DUAL_MODE_STORE) ? 1 : 2)
+
+/* A moment later, so the answer to the phone's write goes out before the half restarts. */
+#define TR_MODE_DELAY_MS 300
+
+static void mode_work_cb(struct k_work *work)
+{
+	struct zmk_behavior_binding binding = {.behavior_dev = "dualmode"};
+	struct zmk_behavior_binding_event event = {.position = 0, .timestamp = k_uptime_get()};
+	int err = zmk_behavior_invoke_binding(&binding, event, true);
+
+	if (err < 0) {
+		LOG_ERR("tandem remote: mode switch failed (%d)", err);
+	}
+}
+
+static K_WORK_DELAYABLE_DEFINE(mode_work, mode_work_cb);
+
+static void switch_mode(uint8_t want)
+{
+	if (want != TR_MODE_NOW) {
+		k_work_reschedule(&mode_work, K_MSEC(TR_MODE_DELAY_MS));
+	}
+}
+#endif
 
 static uint8_t command[2];
+
+/* ZMK only clears the selected profile, so go there and come back. */
+static void unpair(uint8_t index)
+{
+	int now = zmk_ble_active_profile_index();
+
+	zmk_ble_prof_select(index);
+	zmk_ble_clear_bonds();
+	zmk_ble_prof_select(now);
+}
 
 static void command_work_cb(struct k_work *work)
 {
 	release_all();
 	if (command[0] == TR_CMD_PROFILE) {
 		zmk_ble_prof_select(command[1]);
+	} else if (command[0] == TR_CMD_UNPAIR) {
+		unpair(command[1]);
+#if IS_ENABLED(CONFIG_ZMK_DUAL_MODE)
+	} else if (command[0] == TR_CMD_MODE) {
+		switch_mode(command[1]);
+#endif
 	} else if (command[0] == TR_CMD_SET_OUTPUT) {
 		zmk_endpoint_set_preferred_transport(command[1] == 0 ? ZMK_TRANSPORT_USB
 								     : ZMK_TRANSPORT_BLE);
@@ -393,9 +459,12 @@ static ssize_t write_command(struct bt_conn *conn, const struct bt_gatt_attr *at
 	if (len != 2) {
 		return BT_GATT_ERR(BT_ATT_ERR_INVALID_ATTRIBUTE_LEN);
 	}
-	if ((b[0] != TR_CMD_PROFILE && b[0] != TR_CMD_OUTPUT && b[0] != TR_CMD_SET_OUTPUT) ||
+	if ((b[0] != TR_CMD_PROFILE && b[0] != TR_CMD_OUTPUT && b[0] != TR_CMD_SET_OUTPUT &&
+	     b[0] != TR_CMD_UNPAIR &&
+	     !(IS_ENABLED(CONFIG_ZMK_DUAL_MODE) && b[0] == TR_CMD_MODE)) ||
+	    (b[0] == TR_CMD_MODE && b[1] > 2) ||
 	    (b[0] == TR_CMD_SET_OUTPUT && b[1] > 1) ||
-	    (b[0] == TR_CMD_PROFILE && b[1] >= ZMK_BLE_PROFILE_COUNT)) {
+	    ((b[0] == TR_CMD_PROFILE || b[0] == TR_CMD_UNPAIR) && b[1] >= ZMK_BLE_PROFILE_COUNT)) {
 		return BT_GATT_ERR(BT_ATT_ERR_VALUE_NOT_ALLOWED);
 	}
 	command[0] = b[0];

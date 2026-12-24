@@ -29,6 +29,22 @@ if(CONFIG_DT_HAS_ZMK_BEHAVIOR_TANDEM_RESET_ENABLED)
         target_sources(app PRIVATE src/behaviors/tandem_reset.c)
 endif()
 
+# Tandem: a split half whose saved pairing no longer matches is paired again by itself.
+if(CONFIG_TANDEM_SPLIT_REPAIR)
+	target_sources(app PRIVATE src/split_repair.c)
+endif()
+
+# Tandem: a dongle left plugged in lets the halves go while the left half runs alone.
+if(CONFIG_TANDEM_YIELD_TO_SOLO)
+	target_sources(app PRIVATE src/solo_yield.c)
+	zephyr_ld_options(-Wl,--wrap=bt_conn_le_create)
+endif()
+
+# Tandem: the last Bluetooth profile is kept for the phone, paired from inside the app.
+if(CONFIG_TANDEM_PHONE_SLOT)
+	target_sources(app PRIVATE src/phone_slot.c)
+endif()
+
 # Tandem remote input (test branch): phone to dongle keys and mouse.
 if(CONFIG_TANDEM_REMOTE_INPUT)
         target_sources(app PRIVATE src/tandem_remote.c)
