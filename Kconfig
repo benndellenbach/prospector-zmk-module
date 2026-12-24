@@ -720,6 +720,14 @@ config TANDEM_SPLIT_REPAIR
       Without it, resetting only one side leaves a link that shows batteries but passes no keys.
       The halves need CONFIG_BT_SMP_ALLOW_UNAUTH_OVERWRITE=y for the opposite case.
 
+config TANDEM_YIELD_TO_SOLO
+    bool "Dongle: let the halves go while the left half runs the keyboard alone"
+    default n
+    depends on ZMK_SPLIT_BLE && ZMK_SPLIT_ROLE_CENTRAL
+    help
+      For the dongle of a keyboard that can switch modes (zmk-dual-mode). Without it a dongle that
+      stays plugged in takes the right half away from the left one.
+
 config TANDEM_PHONE_SLOT
     bool "Keep the last Bluetooth profile for the phone and pair it from Tandem"
     default n

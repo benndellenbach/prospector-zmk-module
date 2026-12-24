@@ -371,6 +371,7 @@ static ssize_t read_status(struct bt_conn *conn, const struct bt_gatt_attr *attr
 #define TR_CMD_OUTPUT 2
 #define TR_CMD_SET_OUTPUT 3
 #define TR_CMD_MODE 4 /* 0 switch, 1 run without the dongle, 2 run on the dongle */
+#define TR_CMD_UNPAIR 5 /* forget the device in Bluetooth profile [value] */
 
 #if IS_ENABLED(CONFIG_ZMK_DUAL_MODE)
 /* Which one is running the keyboard right now. The answer is fixed per firmware image. */
@@ -402,11 +403,23 @@ static void switch_mode(uint8_t want)
 
 static uint8_t command[2];
 
+/* ZMK only clears the selected profile, so go there and come back. */
+static void unpair(uint8_t index)
+{
+	int now = zmk_ble_active_profile_index();
+
+	zmk_ble_prof_select(index);
+	zmk_ble_clear_bonds();
+	zmk_ble_prof_select(now);
+}
+
 static void command_work_cb(struct k_work *work)
 {
 	release_all();
 	if (command[0] == TR_CMD_PROFILE) {
 		zmk_ble_prof_select(command[1]);
+	} else if (command[0] == TR_CMD_UNPAIR) {
+		unpair(command[1]);
 #if IS_ENABLED(CONFIG_ZMK_DUAL_MODE)
 	} else if (command[0] == TR_CMD_MODE) {
 		switch_mode(command[1]);
@@ -433,10 +446,11 @@ static ssize_t write_command(struct bt_conn *conn, const struct bt_gatt_attr *at
 		return BT_GATT_ERR(BT_ATT_ERR_INVALID_ATTRIBUTE_LEN);
 	}
 	if ((b[0] != TR_CMD_PROFILE && b[0] != TR_CMD_OUTPUT && b[0] != TR_CMD_SET_OUTPUT &&
+	     b[0] != TR_CMD_UNPAIR &&
 	     !(IS_ENABLED(CONFIG_ZMK_DUAL_MODE) && b[0] == TR_CMD_MODE)) ||
 	    (b[0] == TR_CMD_MODE && b[1] > 2) ||
 	    (b[0] == TR_CMD_SET_OUTPUT && b[1] > 1) ||
-	    (b[0] == TR_CMD_PROFILE && b[1] >= ZMK_BLE_PROFILE_COUNT)) {
+	    ((b[0] == TR_CMD_PROFILE || b[0] == TR_CMD_UNPAIR) && b[1] >= ZMK_BLE_PROFILE_COUNT)) {
 		return BT_GATT_ERR(BT_ATT_ERR_VALUE_NOT_ALLOWED);
 	}
 	command[0] = b[0];

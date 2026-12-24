@@ -59,7 +59,10 @@ static K_WORK_DELAYABLE_DEFINE(finish_work, finish_work_cb);
 
 static void begin_work_cb(struct k_work *work)
 {
-	if (!zmk_ble_profile_is_open(TP_SLOT) || !window_open() || atomic_get(&pairing)) {
+	int old = zmk_ble_profile_index(&asker);
+
+	if ((!zmk_ble_profile_is_open(TP_SLOT) && old != TP_SLOT) || !window_open() ||
+	    atomic_get(&pairing)) {
 		return;
 	}
 	before = zmk_ble_active_profile_index();
@@ -73,9 +76,7 @@ static void begin_work_cb(struct k_work *work)
 	 * old one goes first. This drops the link; Tandem connects again and finds the slot ready.
 	 * A phone whose pairing still works has an encrypted link and never gets here (write_pair).
 	 */
-	int old = zmk_ble_profile_index(&asker);
-
-	if (old >= 0 && old != TP_SLOT) {
+	if (old >= 0) {
 		LOG_WRN("phone slot: old pairing of this phone in profile %d removed", old);
 		zmk_ble_prof_select(old);
 		zmk_ble_clear_bonds();
@@ -125,7 +126,10 @@ ZMK_SUBSCRIPTION(tandem_phone_slot, zmk_ble_active_profile_changed);
 static ssize_t read_pair(struct bt_conn *conn, const struct bt_gatt_attr *attr, void *buf,
 			 uint16_t len, uint16_t offset)
 {
-	uint8_t v = !zmk_ble_profile_is_open(TP_SLOT) ? TP_TAKEN
+	/* Taken by this very phone, which has forgotten the keyboard: it may have its slot back. */
+	bool own = bt_conn_get_security(conn) < BT_SECURITY_L2 &&
+		   zmk_ble_profile_index(bt_conn_get_dst(conn)) == TP_SLOT;
+	uint8_t v = !zmk_ble_profile_is_open(TP_SLOT) && !own ? TP_TAKEN
 		    : atomic_get(&pairing) ? TP_READY
 		    : window_open()        ? TP_FREE
 					   : TP_CLOSED;

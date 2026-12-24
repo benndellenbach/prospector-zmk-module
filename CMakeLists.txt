@@ -34,6 +34,12 @@ if(CONFIG_TANDEM_SPLIT_REPAIR)
 	target_sources(app PRIVATE src/split_repair.c)
 endif()
 
+# Tandem: a dongle left plugged in lets the halves go while the left half runs alone.
+if(CONFIG_TANDEM_YIELD_TO_SOLO)
+	target_sources(app PRIVATE src/solo_yield.c)
+	zephyr_ld_options(-Wl,--wrap=bt_conn_le_create)
+endif()
+
 # Tandem: the last Bluetooth profile is kept for the phone, paired from inside the app.
 if(CONFIG_TANDEM_PHONE_SLOT)
 	target_sources(app PRIVATE src/phone_slot.c)
