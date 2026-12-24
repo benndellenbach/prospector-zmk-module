@@ -25,7 +25,7 @@ struct zmk_status_adv_data {
     uint8_t version;               // [7:4]=module major, [3:0]=module minor
     uint8_t battery_level;         // Central/Standalone battery level 0-100%
     uint8_t active_layer;          // Current active layer 0-15
-    uint8_t profile_slot;          // [7]=unused, [6]=dev flag, [5:3]=patch, [2:0]=profile 0-4
+    uint8_t profile_slot;          // [7]=phone slot (Tandem), [6]=dev flag, [5:3]=patch, [2:0]=profile 0-4
     uint8_t connection_count;      // Number of connected devices 0-5
     uint8_t status_flags;          // Status flags (bit field)
     uint8_t device_role;           // Device role (CENTRAL/PERIPHERAL/STANDALONE)
@@ -77,7 +77,7 @@ struct zmk_status_adv_data {
  * @brief Module version encoding
  *
  * version byte:      [7:4] = major (0-15), [3:0] = minor (0-15)
- * profile_slot byte: [6] = dev flag, [5:3] = patch (0-7), [2:0] = profile (0-4)
+ * profile_slot byte: [7] = Tandem: a Bluetooth profile is kept for the phone, [6] = dev flag, [5:3] = patch (0-7), [2:0] = profile (0-4)
  *
  * Backward compatible: old scanners read profile_slot & 0x07 implicitly
  * (patch=0, dev=0 leaves upper bits zero for release versions)
@@ -90,7 +90,7 @@ struct zmk_status_adv_data {
 
 #define PROSPECTOR_MODULE_VERSION_MAJOR  2
 #define PROSPECTOR_MODULE_VERSION_MINOR  4
-#define PROSPECTOR_MODULE_VERSION_PATCH  2
+#define PROSPECTOR_MODULE_VERSION_PATCH  3
 #define PROSPECTOR_MODULE_VERSION_DEV    0  /* 0=release, 1=dev */
 
 #if PROSPECTOR_MODULE_VERSION_DEV
@@ -108,8 +108,15 @@ struct zmk_status_adv_data {
 #define PROSPECTOR_ENCODE_VERSION() \
     ((PROSPECTOR_MODULE_VERSION_MAJOR << 4) | PROSPECTOR_MODULE_VERSION_MINOR)
 
+/*
+ * Tandem: bit 7 tells an app that is not paired yet that this keyboard keeps a Bluetooth profile
+ * for the phone (phone_slot.c), so the app only offers pairing where it works. Scanners mask it out.
+ */
+#define TANDEM_PHONE_SLOT_FLAG (IS_ENABLED(CONFIG_TANDEM_PHONE_SLOT) ? 0x80 : 0)
+
 #define PROSPECTOR_ENCODE_PROFILE_SLOT(profile) \
-    (((PROSPECTOR_MODULE_VERSION_DEV & 0x01) << 6) | \
+    (TANDEM_PHONE_SLOT_FLAG | \
+     ((PROSPECTOR_MODULE_VERSION_DEV & 0x01) << 6) | \
      ((PROSPECTOR_MODULE_VERSION_PATCH & 0x07) << 3) | \
      ((profile) & 0x07))
 

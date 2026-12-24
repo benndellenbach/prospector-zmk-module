@@ -1,22 +1,26 @@
 # Tandem ZMK module
 
-**This is the keyboard side of [Tandem for ZMK](https://github.com/benndellenbach), an Android app that shows your ZMK keyboard's live layer, modifiers, connection and batteries on a phone.** It is a fork of [t-ogura/prospector-zmk-module](https://github.com/t-ogura/prospector-zmk-module) (MIT), branched from tag v2.2.3, with the Tandem patches on two branches: `tandem` for ZMK v0.3 and `tandem-main` for ZMK main (Zephyr 4.1, checked against commit 4de3133). Everything below the line is the upstream README, kept as it is.
+The keyboard side of **Tandem for ZMK**, an Android app that shows a ZMK keyboard's live layer, modifiers, connection and batteries, and can type, move the mouse and switch computers through it. It is a fork of [t-ogura/prospector-zmk-module](https://github.com/t-ogura/prospector-zmk-module) (MIT), from v2.2.3. Everything below the line is the upstream README, kept as it is; its scanner display code is still here but not used by Tandem.
 
-Use this module instead of the upstream one if you want Tandem to show everything. The broadcast format is the same as upstream, so Prospector scanner devices keep working too.
+The broadcast format is the same as upstream, so Prospector scanners keep working. For ZMK main (Zephyr 4.1, checked against 4de3133).
 
-## What the Tandem patches add
+## What Tandem adds
 
-| Patch | What it does |
-|---|---|
-| 1 | Reports which output ZMK has selected (USB or Bluetooth) in the status flags, so the app knows where you are typing. |
-| 2 | Sends a short burst of packets when a modifier changes, so held modifiers show up quickly. |
-| 3 | Caps Word on or off in status flag bit 0 (ZMK's caps word has no event of its own; `src/behaviors/tandem_caps_word.c`). |
-| 5 | Self-heal: if no status packet goes out for `CONFIG_ZMK_STATUS_ADV_SELF_HEAL_MS` (default 30 s, 0 = off), the broadcast restarts itself. New behaviour `&tandem_reset` (action 0 restarts the broadcast, action 1 resets the dongle). |
-| 6 | A split half whose link is down is sent as 0, so the app shows it as dropped. |
+| Part | What it does | Turn it on with |
+|---|---|---|
+| Broadcast (`src/status_advertisement.c`) | Says which output is selected; quick updates for layers, modifiers and Caps Word; a dropped half is sent as 0; starts over by itself when nothing went out for 30 s | `CONFIG_ZMK_STATUS_ADVERTISEMENT` |
+| Own advertising set | Phones never show an old layer from a cached scan response | `CONFIG_ZMK_STATUS_ADV_OWN_SET` (on with `CONFIG_BT_EXT_ADV`) |
+| Remote (`src/tandem_remote.c`) | Keys, mouse, profile and output switching from a paired phone, and what this firmware can do | `CONFIG_TANDEM_REMOTE_INPUT` |
+| Phone slot (`src/phone_slot.c`) | The last Bluetooth profile is kept for the phone and paired from the app | `CONFIG_TANDEM_PHONE_SLOT` |
+| Split repair (`src/split_repair.c`) | A half and a central whose pairings no longer match pair again by themselves | `CONFIG_TANDEM_SPLIT_REPAIR` (default on) |
+| Yield (`src/solo_yield.c`) | With zmk-dual-mode: a dongle left plugged in lets the halves go while the left half runs alone | `CONFIG_TANDEM_YIELD_TO_SOLO` |
+| `&tandem_reset` | Action 0 restarts the broadcast, action 1 resets the part that runs the keyboard | |
+
+Caps Word on or off comes from `src/behaviors/tandem_caps_word.c`, ZMK's own behavior plus an event, built in its place.
 
 ## Using it
 
-In your keyboard's `config/west.yml`:
+Pin a commit in your keyboard's `config/west.yml`:
 
 ```yaml
 manifest:
@@ -26,13 +30,11 @@ manifest:
   projects:
     - name: prospector-zmk-module
       remote: tandem
-      revision: tandem # tandem-main if your ZMK is main
+      revision: <commit>
       path: modules/prospector-zmk-module
 ```
 
-The project keeps the name `prospector-zmk-module` and the same path, so the Zephyr module name and every `CONFIG_ZMK_STATUS_ADV_...` option in your `.conf` stay exactly as in the upstream instructions. Only the split central (or the dongle) broadcasts.
-
-Setup for the whole app, step by step: see SETUP.md in the Tandem for ZMK app.
+Every `CONFIG_ZMK_STATUS_ADV_...` option stays as in the upstream instructions. Only the split central (or the dongle) broadcasts. Raise the version in `include/zmk/status_advertisement.h` with every release: the app shows it.
 
 ---
 

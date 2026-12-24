@@ -327,20 +327,34 @@ static ssize_t write_mouse(struct bt_conn *conn, const struct bt_gatt_attr *attr
  * Status: 7 bytes or more, read by the phone while its card is open. u8 version, u8 selected profile,
  * u8 output (0 USB, 1 Bluetooth, 0xFF none), u8 profiles connected (bit per profile),
  * u8 profiles paired (bit per profile), u8 profile count, u8 a computer is on USB. With dual
- * mode an 8th byte follows: 1 runs without the dongle, 2 runs on the dongle. Apps that read 7
- * bytes ignore it.
+ * mode the 8th byte is 1 (runs without the dongle) or 2 (runs on the dongle), otherwise 0. The 9th
+ * byte lists what this firmware can do, TR_CAN_* below, so the app never has to guess from the
+ * version. Apps that read fewer bytes ignore the rest.
  */
+#define TR_CAN_PHONE_SLOT BIT(0) /* the last profile is kept for the phone */
+#define TR_CAN_UNPAIR BIT(1)     /* command 5 */
+#define TR_CAN_MODE BIT(2)       /* command 4 */
+#define TR_CAN_EDIT_KEYS BIT(3)  /* ZMK Studio over Bluetooth, unlocked */
+#define TR_CAN                                                                                     \
+	(TR_CAN_UNPAIR | (IS_ENABLED(CONFIG_TANDEM_PHONE_SLOT) ? TR_CAN_PHONE_SLOT : 0) |          \
+	 (IS_ENABLED(CONFIG_ZMK_DUAL_MODE) ? TR_CAN_MODE : 0) |                                    \
+	 (IS_ENABLED(CONFIG_ZMK_STUDIO_TRANSPORT_BLE) && !IS_ENABLED(CONFIG_ZMK_STUDIO_LOCKING)    \
+		  ? TR_CAN_EDIT_KEYS                                                               \
+		  : 0))
+
 static ssize_t read_status(struct bt_conn *conn, const struct bt_gatt_attr *attr, void *buf,
 			   uint16_t len, uint16_t offset)
 {
 	enum zmk_transport selected = zmk_endpoint_get_selected().transport;
-	uint8_t v[7 + IS_ENABLED(CONFIG_ZMK_DUAL_MODE)] = {TR_VERSION,
+	uint8_t v[9] = {TR_VERSION,
 			(uint8_t)zmk_ble_active_profile_index(),
 			selected == ZMK_TRANSPORT_USB ? 0 : selected == ZMK_TRANSPORT_BLE ? 1 : 0xFF,
 			0,
 			0,
 			ZMK_BLE_PROFILE_COUNT,
-			0};
+			0,
+			0,
+			TR_CAN};
 
 	for (int i = 0; i < ZMK_BLE_PROFILE_COUNT && i < 8; i++) {
 		if (zmk_ble_profile_is_connected(i)) {
