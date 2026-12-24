@@ -29,6 +29,11 @@ if(CONFIG_DT_HAS_ZMK_BEHAVIOR_TANDEM_RESET_ENABLED)
         target_sources(app PRIVATE src/behaviors/tandem_reset.c)
 endif()
 
+# Tandem: a split half whose saved pairing no longer matches is paired again by itself.
+if(CONFIG_TANDEM_SPLIT_REPAIR)
+	target_sources(app PRIVATE src/split_repair.c)
+endif()
+
 # Tandem remote input (test branch): phone to dongle keys and mouse.
 if(CONFIG_TANDEM_REMOTE_INPUT)
         target_sources(app PRIVATE src/tandem_remote.c)

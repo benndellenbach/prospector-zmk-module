@@ -712,6 +712,14 @@ config TANDEM_REMOTE_INPUT
       Test branch. Adds a small GATT service the Tandem app writes keys and mouse moves to.
       The phone pairs like any host. Raise CONFIG_BT_MAX_CONN and CONFIG_BT_MAX_PAIRED by one.
 
+config TANDEM_SPLIT_REPAIR
+    bool "Pair again with a split half whose saved pairing no longer matches"
+    default y
+    depends on ZMK_SPLIT_BLE && ZMK_SPLIT_ROLE_CENTRAL
+    help
+      Without it, resetting only one side leaves a link that shows batteries but passes no keys.
+      The halves need CONFIG_BT_SMP_ALLOW_UNAUTH_OVERWRITE=y for the opposite case.
+
 config TANDEM_REMOTE_REACHABLE
     bool "Let the phone connect while a computer is connected"
     default y
