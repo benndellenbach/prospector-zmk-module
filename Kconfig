@@ -747,3 +747,11 @@ config TANDEM_REMOTE_REACHABLE
     help
       Advertises connectable while no phone is using Remote, so it can switch profiles at any
       time. Other paired computers may then stay connected too. Set to n to turn this off.
+
+config ZMK_EDGE_SCROLL
+    bool
+    default y
+    depends on ZMK_POINTING
+    depends on DT_HAS_TANDEM_INPUT_PROCESSOR_EDGE_SCROLL_ENABLED
+    help
+      Scrolls when a finger starts on the rim of a round trackpad.

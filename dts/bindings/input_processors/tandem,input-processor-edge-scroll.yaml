@@ -1,0 +1,50 @@
+# SPDX-License-Identifier: MIT
+
+description: |
+  Turns the finger positions of a round trackpad (Cirque Pinnacle, data-mode "absolute") into
+  pointer movement, and into scrolling when the finger starts on the rim. One node per trackpad.
+
+compatible: "tandem,input-processor-edge-scroll"
+
+include: ip_zero_param.yaml
+
+properties:
+  center-x:
+    type: int
+    default: 1024
+    description: Middle of the pad, in the driver's units
+  center-y:
+    type: int
+    default: 768
+  radius-x:
+    type: int
+    default: 896
+    description: From the middle to the edge, sideways
+  radius-y:
+    type: int
+    default: 704
+    description: From the middle to the edge, up and down
+  rim-percent:
+    type: int
+    default: 28
+    description: How much of the radius counts as rim. 0 turns edge scrolling off
+  scroll-step:
+    type: int
+    default: 160
+    description: Finger travel along the rim for one step of the wheel. Smaller is faster
+  invert-scroll:
+    type: boolean
+  no-horizontal:
+    type: boolean
+    description: Only scroll up and down, also from the top and bottom of the rim
+  speed-percent:
+    type: int
+    default: 40
+    description: Pointer speed. 100 is one count for each unit of finger travel
+  tap-ms:
+    type: int
+    default: 180
+    description: A touch shorter than this that stays in place is a click. 0 turns it off
+  tap-travel:
+    type: int
+    default: 60

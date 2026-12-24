@@ -94,3 +94,9 @@ if(CONFIG_SHIELD_PROSPECTOR_ADAPTER)
 endif()
 
 # Scanner shield sources are handled by boards/shields/prospector_scanner/CMakeLists.txt
+# Edge scrolling for round trackpads: only built when a keyboard has the node.
+if(CONFIG_ZMK_EDGE_SCROLL)
+  zephyr_library_named(tandem_edge_scroll)
+  zephyr_library_sources(src/edge_scroll.c)
+  zephyr_library_include_directories(${APPLICATION_SOURCE_DIR}/include)
+endif()
