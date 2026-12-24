@@ -44,6 +44,7 @@ static const struct bt_uuid_128 tp_pair = BT_UUID_INIT_128(TP_UUID(0x12));
 
 static atomic_t pairing;
 static uint8_t before;
+static bt_addr_le_t asker;
 
 static bool window_open(void) { return k_uptime_get() < TP_WINDOW_MS; }
 
@@ -66,6 +67,28 @@ static void begin_work_cb(struct k_work *work)
 		before = 0;
 	}
 	atomic_set(&pairing, 1);
+	/*
+	 * The phone may still have an old pairing in a computer slot (made in Android's settings and
+	 * forgotten there). The Bluetooth stack refuses a second pairing with a known device, so the
+	 * old one goes first. This drops the link; Tandem connects again and finds the slot ready.
+	 * A phone whose pairing still works has an encrypted link and never gets here (write_pair).
+	 */
+	int old = zmk_ble_profile_index(&asker);
+
+	if (old >= 0 && old != TP_SLOT) {
+		LOG_WRN("phone slot: old pairing of this phone in profile %d removed", old);
+		zmk_ble_prof_select(old);
+		zmk_ble_clear_bonds();
+		if (before == old) {
+			/* Go back to a computer afterwards, not to the slot that was just emptied. */
+			for (int i = 0; i < TP_SLOT; i++) {
+				if (!zmk_ble_profile_is_open(i)) {
+					before = i;
+					break;
+				}
+			}
+		}
+	}
 	zmk_ble_prof_select(TP_SLOT);
 	k_work_reschedule(&finish_work, K_MSEC(TP_PAIR_MS));
 }
@@ -122,6 +145,10 @@ static ssize_t write_pair(struct bt_conn *conn, const struct bt_gatt_attr *attr,
 	if (((const uint8_t *)buf)[0] != 1) {
 		return BT_GATT_ERR(BT_ATT_ERR_VALUE_NOT_ALLOWED);
 	}
+	if (bt_conn_get_security(conn) >= BT_SECURITY_L2) {
+		return BT_GATT_ERR(BT_ATT_ERR_VALUE_NOT_ALLOWED); /* paired and working already */
+	}
+	bt_addr_le_copy(&asker, bt_conn_get_dst(conn));
 	k_work_submit(&begin_work);
 	return len;
 }
