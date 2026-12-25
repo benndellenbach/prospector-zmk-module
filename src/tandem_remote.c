@@ -417,6 +417,11 @@ static void switch_mode(uint8_t want)
 
 static uint8_t command[2];
 
+#if IS_ENABLED(CONFIG_TANDEM_PHONE_SLOT)
+void tandem_phone_slot_open(void);
+int tandem_phone_slot_index(void);
+#endif
+
 /* ZMK only clears the selected profile, so go there and come back. */
 static void unpair(uint8_t index)
 {
@@ -425,6 +430,11 @@ static void unpair(uint8_t index)
 	zmk_ble_prof_select(index);
 	zmk_ble_clear_bonds();
 	zmk_ble_prof_select(now);
+#if IS_ENABLED(CONFIG_TANDEM_PHONE_SLOT)
+	if (index == tandem_phone_slot_index()) {
+		tandem_phone_slot_open();
+	}
+#endif
 }
 
 static void command_work_cb(struct k_work *work)

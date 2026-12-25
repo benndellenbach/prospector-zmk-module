@@ -1,0 +1,11 @@
+/*
+ * Three empty layers to add from Tandem or ZMK Studio. Include this after the keymap, so they get the
+ * last numbers. Builds without Studio leave them out.
+ */
+/ {
+    keymap {
+        tandem_spare_1 { status = "reserved"; };
+        tandem_spare_2 { status = "reserved"; };
+        tandem_spare_3 { status = "reserved"; };
+    };
+};

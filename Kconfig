@@ -728,6 +728,14 @@ config TANDEM_YIELD_TO_SOLO
       For the dongle of a keyboard that can switch modes (zmk-dual-mode). Without it a dongle that
       stays plugged in takes the right half away from the left one.
 
+config TANDEM_LINK
+    bool "Keep the lights of both halves together, and tell Tandem which half has a cable"
+    default n
+    depends on ZMK_SPLIT_BLE && SOC_SERIES_NRF52X
+    help
+      Set it on every part. Turn ZMK_RGB_UNDERGLOW_AUTO_OFF_IDLE and _USB off there: the part that
+      runs the keyboard decides for all. See src/tandem_link.c.
+
 config TANDEM_PHONE_SLOT
     bool "Keep the last Bluetooth profile for the phone and pair it from Tandem"
     default n

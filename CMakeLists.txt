@@ -40,6 +40,24 @@ if(CONFIG_TANDEM_YIELD_TO_SOLO)
 	zephyr_ld_options(-Wl,--wrap=bt_conn_le_create)
 endif()
 
+# Tandem: spare layers without "unsaved changes" from the start.
+if(CONFIG_ZMK_STATUS_ADVERTISEMENT AND CONFIG_ZMK_KEYMAP_LAYER_REORDERING AND CONFIG_ZMK_KEYMAP_SETTINGS_STORAGE)
+	target_sources(app PRIVATE src/tandem_layers.c)
+endif()
+
+# Tandem: lights that stay together and each half's cable, over ZMK's own split link.
+if(CONFIG_TANDEM_LINK)
+	target_sources(app PRIVATE src/tandem_link.c)
+	if(CONFIG_ZMK_SPLIT_ROLE_CENTRAL)
+		zephyr_ld_options(-Wl,--wrap=zmk_split_transport_central_peripheral_event_handler)
+		if(CONFIG_ZMK_RGB_UNDERGLOW)
+			zephyr_ld_options(-Wl,--wrap=zmk_rgb_underglow_on -Wl,--wrap=zmk_rgb_underglow_off)
+		endif()
+	else()
+		zephyr_ld_options(-Wl,--wrap=zmk_split_transport_peripheral_command_handler)
+	endif()
+endif()
+
 # Tandem: the last Bluetooth profile is kept for the phone, paired from inside the app.
 if(CONFIG_TANDEM_PHONE_SLOT)
 	target_sources(app PRIVATE src/phone_slot.c)

@@ -29,7 +29,7 @@ struct zmk_status_adv_data {
     uint8_t connection_count;      // Number of connected devices 0-5
     uint8_t status_flags;          // Status flags (bit field)
     uint8_t device_role;           // Device role (CENTRAL/PERIPHERAL/STANDALONE)
-    uint8_t device_index;          // Device index for split keyboards
+    uint8_t device_index;          // Device index for split keyboards; from a central: TANDEM_*_CABLE below
     uint8_t peripheral_battery[3]; // Battery levels: [0]=Left keyboard, [1]=Right/Aux, [2]=Third device (0=N/A)
     char layer_name[4];            // Layer name (null-terminated, reduced from 6 to 4)
     uint8_t keyboard_id[4];        // Keyboard identifier
@@ -48,6 +48,18 @@ struct zmk_status_adv_data {
 #define ZMK_STATUS_FLAG_BLE_CONNECTED    (1 << 4)
 #define ZMK_STATUS_FLAG_BLE_BONDED       (1 << 5)
 // Bits 6-7 reserved for future use
+
+/**
+ * Tandem: device_index of a central (always 0 upstream). Power on the USB port of each half that the
+ * central only hears over the split link (tandem_link.c). Its own cable is in status_flags.
+ */
+#define TANDEM_LEFT_CABLE  (1 << 0)
+#define TANDEM_RIGHT_CABLE (1 << 1)
+#define TANDEM_LEFT_KNOWN  (1 << 4)
+#define TANDEM_RIGHT_KNOWN (1 << 5)
+
+uint8_t tandem_link_cables(void);       // bit per split source
+uint8_t tandem_link_cables_known(void);
 
 /**
  * @brief Modifier key flags bit definitions (for modifier_flags field)
@@ -89,8 +101,8 @@ struct zmk_status_adv_data {
 #endif
 
 #define PROSPECTOR_MODULE_VERSION_MAJOR  2
-#define PROSPECTOR_MODULE_VERSION_MINOR  4
-#define PROSPECTOR_MODULE_VERSION_PATCH  3
+#define PROSPECTOR_MODULE_VERSION_MINOR  5
+#define PROSPECTOR_MODULE_VERSION_PATCH  0
 #define PROSPECTOR_MODULE_VERSION_DEV    0  /* 0=release, 1=dev */
 
 #if PROSPECTOR_MODULE_VERSION_DEV
