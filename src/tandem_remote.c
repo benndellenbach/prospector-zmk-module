@@ -37,6 +37,9 @@ static const struct bt_uuid_128 tr_key = BT_UUID_INIT_128(TR_UUID(2));
 static const struct bt_uuid_128 tr_mouse = BT_UUID_INIT_128(TR_UUID(3));
 static const struct bt_uuid_128 tr_status = BT_UUID_INIT_128(TR_UUID(4));
 static const struct bt_uuid_128 tr_command = BT_UUID_INIT_128(TR_UUID(5));
+#if IS_ENABLED(CONFIG_TANDEM_EDIT_MORE)
+static const struct bt_uuid_128 tr_more = BT_UUID_INIT_128(TR_UUID(6));
+#endif
 
 #define TR_MAX_HELD 6
 #define TR_VERSION 1
@@ -335,11 +338,13 @@ static ssize_t write_mouse(struct bt_conn *conn, const struct bt_gatt_attr *attr
 #define TR_CAN_UNPAIR BIT(1)     /* command 5 */
 #define TR_CAN_MODE BIT(2)       /* command 4 */
 #define TR_CAN_EDIT_KEYS BIT(3)  /* ZMK Studio over Bluetooth, unlocked */
+#define TR_CAN_EDIT_MORE BIT(4)  /* combos and the knob too, src/edit_more.c */
 #define TR_CAN                                                                                     \
 	(TR_CAN_UNPAIR | (IS_ENABLED(CONFIG_TANDEM_PHONE_SLOT) ? TR_CAN_PHONE_SLOT : 0) |          \
 	 (IS_ENABLED(CONFIG_ZMK_DUAL_MODE) ? TR_CAN_MODE : 0) |                                    \
 	 (IS_ENABLED(CONFIG_ZMK_STUDIO_TRANSPORT_BLE) && !IS_ENABLED(CONFIG_ZMK_STUDIO_LOCKING)    \
-		  ? TR_CAN_EDIT_KEYS                                                               \
+		  ? TR_CAN_EDIT_KEYS |                                                             \
+			    (IS_ENABLED(CONFIG_TANDEM_EDIT_MORE) ? TR_CAN_EDIT_MORE : 0)          \
 		  : 0))
 
 static ssize_t read_status(struct bt_conn *conn, const struct bt_gatt_attr *attr, void *buf,
@@ -417,6 +422,11 @@ static void switch_mode(uint8_t want)
 
 static uint8_t command[2];
 
+#if IS_ENABLED(CONFIG_TANDEM_PHONE_SLOT)
+void tandem_phone_slot_open(void);
+int tandem_phone_slot_index(void);
+#endif
+
 /* ZMK only clears the selected profile, so go there and come back. */
 static void unpair(uint8_t index)
 {
@@ -425,6 +435,11 @@ static void unpair(uint8_t index)
 	zmk_ble_prof_select(index);
 	zmk_ble_clear_bonds();
 	zmk_ble_prof_select(now);
+#if IS_ENABLED(CONFIG_TANDEM_PHONE_SLOT)
+	if (index == tandem_phone_slot_index()) {
+		tandem_phone_slot_open();
+	}
+#endif
 }
 
 static void command_work_cb(struct k_work *work)
@@ -473,6 +488,42 @@ static ssize_t write_command(struct bt_conn *conn, const struct bt_gatt_attr *at
 	return len;
 }
 
+#if IS_ENABLED(CONFIG_TANDEM_EDIT_MORE)
+/*
+ * Combos and the knob, read page by page: write u8 page, then read it. The layout is in edit_more.c. A
+ * page fits one packet; a phone with smaller packets reads the rest with an offset.
+ */
+size_t tandem_edit_more_page(int page, uint8_t *out, size_t size);
+
+static uint8_t more_page[240];
+static size_t more_len;
+
+static ssize_t write_more(struct bt_conn *conn, const struct bt_gatt_attr *attr, const void *buf,
+			  uint16_t len, uint16_t offset, uint8_t flags)
+{
+	if (offset) {
+		return BT_GATT_ERR(BT_ATT_ERR_INVALID_OFFSET);
+	}
+	if (len != 1) {
+		return BT_GATT_ERR(BT_ATT_ERR_INVALID_ATTRIBUTE_LEN);
+	}
+	more_len = tandem_edit_more_page(*(const uint8_t *)buf, more_page, sizeof(more_page));
+	return len;
+}
+
+static ssize_t read_more(struct bt_conn *conn, const struct bt_gatt_attr *attr, void *buf,
+			 uint16_t len, uint16_t offset)
+{
+	return bt_gatt_attr_read(conn, attr, buf, len, offset, more_page, more_len);
+}
+#define TR_MORE                                                                                    \
+	, BT_GATT_CHARACTERISTIC(&tr_more.uuid, BT_GATT_CHRC_READ | BT_GATT_CHRC_WRITE,              \
+			       BT_GATT_PERM_READ_ENCRYPT | BT_GATT_PERM_WRITE_ENCRYPT, read_more,  \
+			       write_more, NULL)
+#else
+#define TR_MORE
+#endif
+
 /* True while a phone that is using Remote is connected. */
 bool tandem_remote_connected(void)
 {
@@ -487,7 +538,7 @@ BT_GATT_SERVICE_DEFINE(tandem_remote_svc, BT_GATT_PRIMARY_SERVICE(&tr_svc),
 	BT_GATT_CHARACTERISTIC(&tr_status.uuid, BT_GATT_CHRC_READ, BT_GATT_PERM_READ_ENCRYPT,
 			       read_status, NULL, NULL),
 	BT_GATT_CHARACTERISTIC(&tr_command.uuid, BT_GATT_CHRC_WRITE, BT_GATT_PERM_WRITE_ENCRYPT,
-			       NULL, write_command, NULL));
+			       NULL, write_command, NULL) TR_MORE);
 
 static void connected(struct bt_conn *conn, uint8_t err)
 {

@@ -11,6 +11,7 @@ The broadcast format is the same as upstream, so Prospector scanners keep workin
 | Broadcast (`src/status_advertisement.c`) | Says which output is selected; quick updates for layers, modifiers and Caps Word; a dropped half is sent as 0; starts over by itself when nothing went out for 30 s | `CONFIG_ZMK_STATUS_ADVERTISEMENT` |
 | Own advertising set | Phones never show an old layer from a cached scan response | `CONFIG_ZMK_STATUS_ADV_OWN_SET` (on with `CONFIG_BT_EXT_ADV`) |
 | Remote (`src/tandem_remote.c`) | Keys, mouse, profile and output switching from a paired phone, and what this firmware can do | `CONFIG_TANDEM_REMOTE_INPUT` |
+| Edit more (`src/edit_more.c`) | Combos and knob turns changed live in the same ZMK Studio session as the keys: a turn is position `0x400 + 2 x knob + way` of its layer (0 clockwise, 1 the other way), a combo `0x800 + its number` on layer 0, `&none` switches it off. Saved, discarded and reset with the keys. Test: `tests/edit_more/run.sh` | `CONFIG_TANDEM_EDIT_MORE` |
 | Phone slot (`src/phone_slot.c`) | The last Bluetooth profile is kept for the phone and paired from the app | `CONFIG_TANDEM_PHONE_SLOT` |
 | Split repair (`src/split_repair.c`) | A half and a central whose pairings no longer match pair again by themselves | `CONFIG_TANDEM_SPLIT_REPAIR` (default on) |
 | Yield (`src/solo_yield.c`) | With zmk-dual-mode: a dongle left plugged in lets the halves go while the left half runs alone | `CONFIG_TANDEM_YIELD_TO_SOLO` |
