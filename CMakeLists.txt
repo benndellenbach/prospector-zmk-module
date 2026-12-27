@@ -58,6 +58,22 @@ if(CONFIG_TANDEM_LINK)
 	endif()
 endif()
 
+# Tandem: combos and the knob can be changed from the app, like keys in ZMK Studio.
+if(CONFIG_TANDEM_EDIT_MORE)
+	target_sources(app PRIVATE src/edit_more.c)
+	target_include_directories(app PRIVATE ${APPLICATION_SOURCE_DIR}/src)
+	foreach(part combo keymap)
+		string(TOUPPER ${part} PART)
+		set_property(SOURCE ${APPLICATION_SOURCE_DIR}/src/${part}.c TARGET_DIRECTORY app APPEND PROPERTY
+			COMPILE_OPTIONS "-DTANDEM_IN_${PART}" -include "${CMAKE_CURRENT_SOURCE_DIR}/src/edit_more.h")
+	endforeach()
+	foreach(f set_layer_binding_at_idx check_unsaved_changes save_changes discard_changes reset_settings)
+		zephyr_ld_options(-Wl,--wrap=zmk_keymap_${f})
+	endforeach()
+	zephyr_ld_options(-Wl,--wrap=zmk_behavior_validate_binding)
+	target_sources_ifdef(CONFIG_TANDEM_EDIT_MORE_TEST app PRIVATE tests/edit_more/test.c)
+endif()
+
 # Tandem: the last Bluetooth profile is kept for the phone, paired from inside the app.
 if(CONFIG_TANDEM_PHONE_SLOT)
 	target_sources(app PRIVATE src/phone_slot.c)
