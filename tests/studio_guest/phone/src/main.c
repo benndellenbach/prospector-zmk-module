@@ -135,7 +135,9 @@ static void join(void)
 	static struct bt_gatt_discover_params d;
 	static struct bt_gatt_subscribe_params s;
 
-	scan();
+	if (!conn) {
+		scan();
+	}
 	k_sem_take(&secure, K_FOREVER);
 	/* As every phone does; Studio needs it. */
 	bt_gatt_exchange_mtu(conn, &x);
@@ -192,6 +194,26 @@ int main(void)
 	edit(1);
 	ask("back, editing", keymap);
 	edit(0);
+	/* Editing again and again: every visit has to leave its place free for the next one. */
+	for (int i = 1; i <= 10; i++) {
+		if (conn) {
+			bt_conn_disconnect(conn, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
+		}
+		k_msleep(500);
+		k_sem_reset(&secure);
+		scan();
+		if (k_sem_take(&secure, K_SECONDS(8))) {
+			SAY("visit %d: does not get in", i);
+			bt_le_scan_stop();
+			continue;
+		}
+		k_sem_give(&secure);
+		join();
+		edit(1);
+		ask("visit", keymap);
+		SAY("visit %d: %d answer", i, frames);
+		edit(0);
+	}
 	SAY("end");
 	return 0;
 }

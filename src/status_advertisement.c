@@ -1325,7 +1325,8 @@ static void adv_work_handler(struct k_work *work) {
 #endif
             if (perr == 0) {
                 zmk_adv_was_active = true; // ZMK is advertising; nothing to do
-            } else if (perr == -EAGAIN) {
+            } else if (perr == -EAGAIN || perr == -EINVAL) {
+                // -EINVAL: Zephyr has dropped the slot, as it does once somebody connected through it.
                 zmk_adv_was_active = false;
 #if KERNEL_VERSION_MAJOR >= 4
                 perr = bt_le_adv_start(&proxy_connectable_params,

@@ -12,3 +12,6 @@ static int writable(void)
 	return mprotect((void *)from, (uintptr_t)_zmk_behavior_local_id_map_list_end - from, 3);
 }
 SYS_INIT(writable, PRE_KERNEL_1, 0);
+
+/* The simulated keyboard has no battery. */
+uint8_t zmk_battery_state_of_charge(void) { return 50; }

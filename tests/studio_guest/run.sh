@@ -16,7 +16,7 @@ n=phone; p "$here/phone"; }
 cd "$BSIM_OUT_PATH/bin"; cp "$out/computer/zephyr/zephyr.exe" tsg_computer; cp "$out/phone/zephyr/zephyr.exe" tsg_phone; cp "$out/dongle/zephyr/zmk.exe" tsg_dongle
 s=tsg$$
 ./tsg_dongle -s=$s -d=0 >"$out/dongle.txt" 2>&1 & ./tsg_computer -s=$s -d=1 >"$out/computer.txt" 2>&1 & ./tsg_phone -s=$s -d=2 >"$out/phone.txt" 2>&1 &
-timeout 200 ./bs_2G4_phy_v1 -s=$s -D=3 -sim_length=80e6 >"$out/phy.txt" 2>&1 || true
+timeout 500 ./bs_2G4_phy_v1 -s=$s -D=3 -sim_length=170e6 >"$out/phy.txt" 2>&1 || true
 wait
 python3 - "$out" <<'P'
 import re,sys
@@ -27,6 +27,7 @@ def answers(what,n): is_(f"{what}: {'answered' if n else 'no answer'}",re.search
 answers("typed to, as before",1); answers("not asked to edit",0); answers("editing, device",1); answers("editing, keymap",1)
 is_("ten keymaps in a row","ten more keymaps" in phone and "MISSED" not in phone)
 answers("done editing",0); answers("again",1); answers("silent for longer than allowed",0); answers("back, not asked",0); answers("back, editing",1)
+is_("ten visits, one after the other: %d answered"%len(re.findall(r"visit \d+: 1 answer",phone)),len(re.findall(r"visit \d+: 1 answer",phone))==10)
 is_("the output never changed while editing",set(re.findall(r"status: profile (\d) output (\d)",phone))=={("0","1")})
 t=[float(a)*60+float(b) for a,b in re.findall(r"@00:(\d\d):([\d.]+)[^\n]*payload\n\S+ \S+\s+00 00 04 ",computer)]
 for a,b,what in ((22.5,41,"while the phone edits"),(41.5,43.5,"after it left in the middle of an answer"),(49,60,"with the phone back")):
