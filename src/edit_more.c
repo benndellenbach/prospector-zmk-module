@@ -219,6 +219,7 @@ static int whole_steps(int16_t v, int n)
 
 static bool wheel_steps(const struct zmk_behavior_binding *b, int n)
 {
+#if IS_ENABLED(CONFIG_INPUT) /* A keyboard without mouse keys has no wheel. */
 	for (const struct em_wheel *w = wheels; w->name; w++) {
 		if (!is_action(b, w->name) || w->x != INPUT_REL_HWHEEL || w->y != INPUT_REL_WHEEL) {
 			continue;
@@ -235,6 +236,7 @@ static bool wheel_steps(const struct zmk_behavior_binding *b, int n)
 		}
 		return true;
 	}
+#endif
 	return false;
 }
 
