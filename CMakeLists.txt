@@ -90,6 +90,21 @@ if(CONFIG_TANDEM_PHONE_SLOT)
 	target_sources(app PRIVATE src/phone_slot.c)
 endif()
 
+# Tandem: one profile for a computer with two systems. ZMK's ble.c and Zephyr's keys.c get a few lines in front.
+if(CONFIG_TANDEM_TWO_SYSTEMS)
+	target_sources(app PRIVATE src/two_systems.c)
+	target_include_directories(app PRIVATE ${ZEPHYR_BASE}/subsys/bluetooth)
+	set_property(SOURCE ${APPLICATION_SOURCE_DIR}/src/ble.c TARGET_DIRECTORY app APPEND PROPERTY
+		COMPILE_OPTIONS -include "${CMAKE_CURRENT_SOURCE_DIR}/src/two_systems.h")
+	zephyr_ld_options(-Wl,--wrap=bt_id_find_conflict -Wl,--wrap=bt_id_add)
+	# Zephyr's own folders come later, so at the very end.
+	cmake_language(EVAL CODE "cmake_language(DEFER DIRECTORY [[${APPLICATION_SOURCE_DIR}]] CALL set_property
+		SOURCE [[${ZEPHYR_BASE}/subsys/bluetooth/host/keys.c]] TARGET_DIRECTORY subsys__bluetooth__host
+		APPEND PROPERTY COMPILE_OPTIONS -include [[${CMAKE_CURRENT_SOURCE_DIR}/src/two_systems_keys.h]])")
+endif()
+
+target_sources_ifdef(CONFIG_TANDEM_TWO_SYSTEMS_TEST app PRIVATE tests/two_systems/sim.c)
+
 # Tandem remote input (test branch): phone to dongle keys and mouse.
 if(CONFIG_TANDEM_REMOTE_INPUT)
         target_sources(app PRIVATE src/tandem_remote.c)

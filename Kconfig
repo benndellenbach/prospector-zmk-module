@@ -779,6 +779,25 @@ config TANDEM_PHONE_SLOT_WINDOW_S
     default 120
     depends on TANDEM_PHONE_SLOT
 
+config TANDEM_TWO_SYSTEMS
+    bool "One Bluetooth profile for a computer with two systems (dual boot)"
+    default n
+    depends on ZMK_BLE && BT_EXT_ADV && (!ZMK_SPLIT || ZMK_SPLIT_ROLE_CENTRAL)
+    help
+      A second Bluetooth address for the second system, so both stay paired and the one that runs
+      connects. Needs CONFIG_BT_ID_MAX=2 and one more of CONFIG_BT_MAX_CONN,
+      CONFIG_BT_EXT_ADV_MAX_ADV_SET and CONFIG_BT_CTLR_ADV_SET. Paired with a key: tandem_reset,
+      action 2. See src/two_systems.c.
+
+config TANDEM_TWO_SYSTEMS_WINDOW_S
+    int "Seconds in which the second system can be paired after the key"
+    default 120
+    depends on TANDEM_TWO_SYSTEMS
+
+config TANDEM_TWO_SYSTEMS_TEST
+    bool "For tests/two_systems (nrf52_bsim only)"
+    depends on ARCH_POSIX
+
 config TANDEM_REMOTE_REACHABLE
     bool "Let the phone connect while a computer is connected"
     default y

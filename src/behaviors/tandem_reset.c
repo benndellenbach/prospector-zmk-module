@@ -9,6 +9,7 @@
  * setup), wherever the key was pressed.
  *   action = <0>: restart the status broadcast from scratch (nothing else is touched).
  *   action = <1>: reset the central (the dongle). The halves and PCs reconnect by themselves.
+ *   action = <2>: pair the second system of the computer in the selected profile (two_systems.c).
  * ZMK's own &sys_reset runs on the side the key came from, so on a dongle setup it resets
  * the half you pressed it on and can never reach the dongle. This one runs on the central.
  */
@@ -33,6 +34,9 @@ LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
 
 #define TANDEM_RESET_BROADCAST 0
 #define TANDEM_RESET_CENTRAL 1
+#define TANDEM_PAIR_SECOND 2
+
+void tandem_two_systems_pair(void);
 
 struct behavior_tandem_reset_config {
     int action;
@@ -46,6 +50,13 @@ static int on_keymap_binding_pressed(struct zmk_behavior_binding *binding,
     if (cfg->action == TANDEM_RESET_CENTRAL) {
         LOG_INF("Tandem: resetting the central by key");
         sys_reboot(SYS_REBOOT_WARM);
+        return ZMK_BEHAVIOR_OPAQUE;
+    }
+
+    if (cfg->action == TANDEM_PAIR_SECOND) {
+#if IS_ENABLED(CONFIG_TANDEM_TWO_SYSTEMS)
+        tandem_two_systems_pair();
+#endif
         return ZMK_BEHAVIOR_OPAQUE;
     }
 
