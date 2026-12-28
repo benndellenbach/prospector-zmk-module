@@ -10,6 +10,7 @@
  * and what is set with tandem_edit_more_page(), see there.
  */
 #include <zephyr/init.h>
+#include <zephyr/input/input.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/settings/settings.h>
@@ -200,6 +201,43 @@ static int8_t steps[ZMK_KEYMAP_LAYERS_LEN][ZMK_KEYMAP_SENSORS_LEN];
 #define EM_AXIS_TAP_MS 100
 
 #define EM_AXIS_NAME(n) DEVICE_DT_NAME(n),
+/* A wheel moves in steps, so a click of the knob gives whole ones at once, however fast it is turned:
+ * 1 for a value up to 14, 2 up to 24 and so on. ZMK moves it for as long as a key is held, which for a
+ * knob comes late and now and then not at all. */
+struct em_wheel {
+	const char *name;
+	uint16_t x, y;
+};
+#define EM_WHEEL(n) {DEVICE_DT_NAME(n), DT_PROP(n, x_input_code), DT_PROP(n, y_input_code)},
+static const struct em_wheel wheels[] = {
+	DT_FOREACH_STATUS_OKAY(zmk_behavior_input_two_axis, EM_WHEEL){NULL}};
+
+static int whole_steps(int16_t v, int n)
+{
+	return v ? (v > 0 ? 1 : -1) * MAX(1, (abs(v) + 5) / 10) * n : 0;
+}
+
+static bool wheel_steps(const struct zmk_behavior_binding *b, int n)
+{
+	for (const struct em_wheel *w = wheels; w->name; w++) {
+		if (!is_action(b, w->name) || w->x != INPUT_REL_HWHEEL || w->y != INPUT_REL_WHEEL) {
+			continue;
+		}
+		const struct device *dev = zmk_behavior_get_binding(b->behavior_dev);
+		int x = whole_steps((int16_t)(b->param1 >> 16), n);
+		int y = whole_steps((int16_t)b->param1, n);
+
+		if (x) {
+			input_report_rel(dev, w->x, x, !y, K_NO_WAIT);
+		}
+		if (y) {
+			input_report_rel(dev, w->y, y, true, K_NO_WAIT);
+		}
+		return true;
+	}
+	return false;
+}
+
 static const char *const axis_names[] = {
 	DT_FOREACH_STATUS_OKAY(zmk_behavior_input_two_axis, EM_AXIS_NAME) NULL};
 
@@ -277,6 +315,17 @@ int tandem_turn_process(struct zmk_behavior_binding *stock, struct zmk_behavior_
 	if (n && slot->a.id) {
 		b = to_binding(&slot->a);
 	}
+	if (n && !slot->a.id) {
+		/* The keymap file's own wheel gets whole steps too. */
+		struct zmk_behavior_binding own = turn_stock(event.layer, sensor, n < 0);
+
+		for (const struct em_wheel *w = wheels; own.behavior_dev && w->name; w++) {
+			if (is_action(&own, w->name) && w->x == INPUT_REL_HWHEEL &&
+			    w->y == INPUT_REL_WHEEL) {
+				b = own;
+			}
+		}
+	}
 	if (!b.behavior_dev) {
 		return stock->behavior_dev ? behavior_sensor_keymap_binding_process(stock, event, mode)
 					   : ZMK_BEHAVIOR_TRANSPARENT;
@@ -291,6 +340,9 @@ int tandem_turn_process(struct zmk_behavior_binding *stock, struct zmk_behavior_
 #if IS_ENABLED(CONFIG_ZMK_SPLIT)
 	event.source = ZMK_POSITION_STATE_CHANGE_SOURCE_LOCAL;
 #endif
+	if (wheel_steps(&b, abs(n))) {
+		return ZMK_BEHAVIOR_OPAQUE;
+	}
 	for (int i = 0; i < abs(n); i++) {
 		zmk_behavior_queue_add(&event, b, true, tap_ms(&b));
 		zmk_behavior_queue_add(&event, b, false, 0);

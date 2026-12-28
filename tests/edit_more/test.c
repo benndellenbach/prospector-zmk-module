@@ -44,7 +44,7 @@ ZMK_SUBSCRIPTION(edit_more_test, zmk_keycode_state_changed);
 
 static void wheel_cb(struct input_event *ev, void *user)
 {
-	if (ev->code == INPUT_REL_WHEEL && ev->value) {
+	for (int i = 0; ev->code == INPUT_REL_WHEEL && i < abs(ev->value); i++) {
 		see(ev->value > 0 ? "^" : "v");
 	}
 }
@@ -52,14 +52,6 @@ INPUT_CALLBACK_DEFINE(DEVICE_DT_GET(DT_NODELABEL(wheel)), wheel_cb, NULL);
 
 static void expect(const char *name, const char *want)
 {
-	/* A wheel says so several times. */
-	for (char *p = seen; *p;) {
-		if (p[1] == *p && (*p == '^' || *p == 'v')) {
-			memmove(p, p + 1, strlen(p));
-		} else {
-			p++;
-		}
-	}
 	bool ok = strcmp(seen, want) == 0;
 
 	printf("%s %s: \"%s\"%s%s\n", ok ? "ok  " : "FAIL", name, seen, ok ? "" : " wanted ", ok ? "" : want);
@@ -115,7 +107,7 @@ static int set(int layer, int position, const char *what, uint32_t p1, uint32_t 
 #define ESC COMBO(0)
 #define TWO COMBO(1)
 #define THREE COMBO(2)
-#define WHEEL_UP 30
+#define WHEEL_UP 12
 
 static void pages(const char *name)
 {
@@ -146,6 +138,15 @@ static void stock(void)
 	zmk_keymap_layer_deactivate(1, false);
 	zmk_keymap_layer_activate(2, false);
 	turn(18); expect("wheel", "v");
+	turn(72); expect("wheel, four clicks at once", "vvvv");
+	for (int i = 0; i < 10; i++) {
+		raise_zmk_sensor_event((struct zmk_sensor_event){
+			.channel_data_size = 1, .channel_data = {{.value = {.val1 = 18}}},
+			.timestamp = k_uptime_get(), .sensor_index = 0});
+		k_msleep(12);
+	}
+	expect("wheel, ten fast clicks, all there at once", "vvvvvvvvvv");
+	k_msleep(300); expect("and none after", "");
 	turn(-18); expect("wheel back", "^");
 	zmk_keymap_layer_deactivate(2, false);
 }
@@ -213,6 +214,9 @@ static void run(void *a, void *b, void *c)
 	is("back by hand", set(0, TWO, "key_press", 0x7001F, 0), 0);
 	press("23"); expect("the file's own again", "2");
 	is("put back to what is saved", set(0, TWO, "tap_kp", KEY('q'), 0), 0);
+	is("faster wheel", set(0, TURN(0), "wheel", 30, 0), 0);
+	turn(18); expect("three steps", "^^^");
+	is("right", set(0, TURN(0), "key_press", KEY('q'), 0), 0);
 	is("same layer", set(1, TURN(0), "transparent", 0, 0), 0);
 	is("save", zmk_keymap_save_changes() >= 0, 1);
 	/* What cannot be. */

@@ -74,6 +74,17 @@ if(CONFIG_TANDEM_EDIT_MORE)
 	target_sources_ifdef(CONFIG_TANDEM_EDIT_MORE_TEST app PRIVATE tests/edit_more/test.c)
 endif()
 
+# Tandem: the phone edits while the keyboard types elsewhere. Each file here takes ZMK's own in, with one
+# question answered differently.
+if(CONFIG_TANDEM_STUDIO_GUEST)
+	target_include_directories(app PRIVATE ${APPLICATION_SOURCE_DIR}/src ${APPLICATION_SOURCE_DIR}/src/studio)
+	target_sources(app PRIVATE src/studio_guest.c src/studio_guest_rpc.c src/studio_guest_gatt.c)
+	set_source_files_properties(
+		${APPLICATION_SOURCE_DIR}/src/studio/rpc.c ${APPLICATION_SOURCE_DIR}/src/studio/gatt_rpc_transport.c
+		TARGET_DIRECTORY app PROPERTIES HEADER_FILE_ONLY ON)
+	target_sources_ifdef(CONFIG_TANDEM_STUDIO_GUEST_TEST app PRIVATE tests/studio_guest/sim.c)
+endif()
+
 # Tandem: the last Bluetooth profile is kept for the phone, paired from inside the app.
 if(CONFIG_TANDEM_PHONE_SLOT)
 	target_sources(app PRIVATE src/phone_slot.c)

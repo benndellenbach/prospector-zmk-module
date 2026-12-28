@@ -28,6 +28,10 @@
 #include <zmk/events/keycode_state_changed.h>
 #include <zmk/hid.h>
 
+#if IS_ENABLED(CONFIG_TANDEM_STUDIO_GUEST)
+#include "studio_guest.h"
+#endif
+
 LOG_MODULE_REGISTER(tandem_remote, CONFIG_ZMK_LOG_LEVEL);
 
 #define TR_UUID(n) BT_UUID_128_ENCODE(0x7d1e0000 + (n), 0x7a11, 0x4e5b, 0x9c3d, 0x54616e64656d)
@@ -339,8 +343,10 @@ static ssize_t write_mouse(struct bt_conn *conn, const struct bt_gatt_attr *attr
 #define TR_CAN_MODE BIT(2)       /* command 4 */
 #define TR_CAN_EDIT_KEYS BIT(3)  /* ZMK Studio over Bluetooth, unlocked */
 #define TR_CAN_EDIT_MORE BIT(4)  /* combos and the knob too, src/edit_more.c */
+#define TR_CAN_EDIT_BESIDE BIT(5) /* command 6: editing leaves the typing where it is */
 #define TR_CAN                                                                                     \
-	(TR_CAN_UNPAIR | (IS_ENABLED(CONFIG_TANDEM_PHONE_SLOT) ? TR_CAN_PHONE_SLOT : 0) |          \
+	(TR_CAN_UNPAIR | (IS_ENABLED(CONFIG_TANDEM_STUDIO_GUEST) ? TR_CAN_EDIT_BESIDE : 0) |       \
+	 (IS_ENABLED(CONFIG_TANDEM_PHONE_SLOT) ? TR_CAN_PHONE_SLOT : 0) |          \
 	 (IS_ENABLED(CONFIG_ZMK_DUAL_MODE) ? TR_CAN_MODE : 0) |                                    \
 	 (IS_ENABLED(CONFIG_ZMK_STUDIO_TRANSPORT_BLE) && !IS_ENABLED(CONFIG_ZMK_STUDIO_LOCKING)    \
 		  ? TR_CAN_EDIT_KEYS |                                                             \
@@ -391,6 +397,7 @@ static ssize_t read_status(struct bt_conn *conn, const struct bt_gatt_attr *attr
 #define TR_CMD_SET_OUTPUT 3
 #define TR_CMD_MODE 4 /* 0 switch, 1 run without the dongle, 2 run on the dongle */
 #define TR_CMD_UNPAIR 5 /* forget the device in Bluetooth profile [value] */
+#define TR_CMD_EDIT 6 /* 1 this phone edits, said again every minute; 0 it is done */
 
 #if IS_ENABLED(CONFIG_ZMK_DUAL_MODE)
 /* Which one is running the keyboard right now. The answer is fixed per firmware image. */
@@ -474,6 +481,12 @@ static ssize_t write_command(struct bt_conn *conn, const struct bt_gatt_attr *at
 	if (len != 2) {
 		return BT_GATT_ERR(BT_ATT_ERR_INVALID_ATTRIBUTE_LEN);
 	}
+#if IS_ENABLED(CONFIG_TANDEM_STUDIO_GUEST)
+	if (b[0] == TR_CMD_EDIT && b[1] <= 1) {
+		tandem_studio_guest(conn, b[1]);
+		return len;
+	}
+#endif
 	if ((b[0] != TR_CMD_PROFILE && b[0] != TR_CMD_OUTPUT && b[0] != TR_CMD_SET_OUTPUT &&
 	     b[0] != TR_CMD_UNPAIR &&
 	     !(IS_ENABLED(CONFIG_ZMK_DUAL_MODE) && b[0] == TR_CMD_MODE)) ||

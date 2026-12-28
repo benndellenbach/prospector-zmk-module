@@ -749,6 +749,24 @@ config TANDEM_EDIT_MORE_TEST
     bool "Runs tests/edit_more/test.c after the start (native_sim only)"
     depends on TANDEM_EDIT_MORE && ARCH_POSIX
 
+config TANDEM_STUDIO_GUEST
+    bool "Edit from Tandem while the keyboard types to another device"
+    default y
+    select ZMK_LOW_PRIORITY_WORK_QUEUE
+    depends on TANDEM_REMOTE_INPUT && ZMK_STUDIO_RPC && ZMK_STUDIO_TRANSPORT_BLE
+    help
+      ZMK Studio only answers the device that is typed to. With this the phone gets answers too, on
+      its request. See src/studio_guest.c.
+
+config TANDEM_STUDIO_GUEST_TEST
+    bool "For tests/studio_guest (nrf52_bsim only)"
+    depends on TANDEM_STUDIO_GUEST && ARCH_POSIX
+
+config TANDEM_STUDIO_GUEST_LAPSE_S
+    int "Seconds after which a phone that says nothing more is no longer editing"
+    default 150
+    depends on TANDEM_STUDIO_GUEST
+
 config TANDEM_PHONE_SLOT
     bool "Keep the last Bluetooth profile for the phone and pair it from Tandem"
     default n
