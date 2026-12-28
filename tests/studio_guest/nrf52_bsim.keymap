@@ -1,0 +1,35 @@
+/* The dongle. Profile 0 is the computer, profile 1 the phone; A is typed every half second. */
+#include <behaviors.dtsi>
+#include <dt-bindings/zmk/bt.h>
+#include <dt-bindings/zmk/keys.h>
+#include <dt-bindings/zmk/kscan_mock.h>
+#define TAP ZMK_MOCK_PRESS(0,0,100) ZMK_MOCK_RELEASE(0,0,400)
+#define TAPS TAP TAP TAP TAP TAP TAP TAP TAP TAP TAP
+#include <physical_layouts.dtsi>
+&kscan {
+    events = <
+    /* The computer pairs first. At 8 s the phone gets its turn, from 19 s on it is the computer again. */
+    ZMK_MOCK_PRESS(0,1,100) ZMK_MOCK_RELEASE(0,1,7700) ZMK_MOCK_PRESS(1,0,100) ZMK_MOCK_RELEASE(1,0,100) ZMK_MOCK_PRESS(1,1,100) ZMK_MOCK_RELEASE(1,1,10900)
+    ZMK_MOCK_PRESS(1,0,100) ZMK_MOCK_RELEASE(1,0,100)
+    TAPS TAPS TAPS TAPS TAPS
+    /* At 44 s the phone, gone by then, may come back for 4 s. */
+    ZMK_MOCK_PRESS(1,1,100) ZMK_MOCK_RELEASE(1,1,3900) ZMK_MOCK_PRESS(1,0,100) ZMK_MOCK_RELEASE(1,0,100)
+    TAPS TAPS TAPS TAPS TAPS TAPS TAPS>;
+};
+/ {
+    chosen { zmk,physical-layout = &four; };
+    four_map: four_map { compatible = "zmk,matrix-transform"; rows = <2>; columns = <2>; map = <0x0000 0x0001 0x0100 0x0101>; };
+    four: four {
+        compatible = "zmk,physical-layout";
+        display-name = "Four";
+        transform = <&four_map>;
+        kscan = <&kscan>;
+        keys = <&key_physical_attrs 100 100 0 0 0 0 0>, <&key_physical_attrs 100 100 100 0 0 0 0>,
+               <&key_physical_attrs 100 100 0 100 0 0 0>, <&key_physical_attrs 100 100 100 100 0 0 0>;
+    };
+    keymap {
+        compatible = "zmk,keymap";
+        base { display-name = "Base"; bindings = <&kp A &bt BT_SEL 0 &bt BT_SEL 0 &bt BT_SEL 1>; };
+        more { display-name = "More"; bindings = <&kp N1 &kp N2 &kp N3 &kp N4>; };
+    };
+};

@@ -3,7 +3,8 @@
 
 description: |
   Tandem patch 5. Runs on the central (the dongle), wherever the key is pressed.
-  action 0 restarts the status broadcast; action 1 resets the central.
+  action 0 restarts the status broadcast; action 1 resets the central;
+  action 2 pairs the second system of a dual boot computer (CONFIG_TANDEM_TWO_SYSTEMS).
 
 compatible: "zmk,behavior-tandem-reset"
 
