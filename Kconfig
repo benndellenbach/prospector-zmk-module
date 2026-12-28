@@ -728,6 +728,45 @@ config TANDEM_YIELD_TO_SOLO
       For the dongle of a keyboard that can switch modes (zmk-dual-mode). Without it a dongle that
       stays plugged in takes the right half away from the left one.
 
+config TANDEM_LINK
+    bool "Keep the lights of both halves together, and tell Tandem which half has a cable"
+    default n
+    depends on ZMK_SPLIT_BLE && SOC_SERIES_NRF52X
+    help
+      Set it on every part. Turn ZMK_RGB_UNDERGLOW_AUTO_OFF_IDLE and _USB off there: the part that
+      runs the keyboard decides for all. See src/tandem_link.c.
+
+config TANDEM_EDIT_MORE
+    bool "Change combos and what the knob does from Tandem, next to the keys"
+    default y if ZMK_STUDIO_RPC
+    depends on ZMK_KEYMAP_SETTINGS_STORAGE && ZMK_BEHAVIOR_METADATA && (!ZMK_SPLIT || ZMK_SPLIT_ROLE_CENTRAL)
+    select CRC
+    help
+      For what ZMK Studio cannot change. Uses the Studio session, so nothing changes in the keymap
+      file. See src/edit_more.c.
+
+config TANDEM_EDIT_MORE_TEST
+    bool "Runs tests/edit_more/test.c after the start (native_sim only)"
+    depends on TANDEM_EDIT_MORE && ARCH_POSIX
+
+config TANDEM_STUDIO_GUEST
+    bool "Edit from Tandem while the keyboard types to another device"
+    default y
+    select ZMK_LOW_PRIORITY_WORK_QUEUE
+    depends on TANDEM_REMOTE_INPUT && ZMK_STUDIO_RPC && ZMK_STUDIO_TRANSPORT_BLE
+    help
+      ZMK Studio only answers the device that is typed to. With this the phone gets answers too, on
+      its request. See src/studio_guest.c.
+
+config TANDEM_STUDIO_GUEST_TEST
+    bool "For tests/studio_guest (nrf52_bsim only)"
+    depends on TANDEM_STUDIO_GUEST && ARCH_POSIX
+
+config TANDEM_STUDIO_GUEST_LAPSE_S
+    int "Seconds after which a phone that says nothing more is no longer editing"
+    default 150
+    depends on TANDEM_STUDIO_GUEST
+
 config TANDEM_PHONE_SLOT
     bool "Keep the last Bluetooth profile for the phone and pair it from Tandem"
     default n

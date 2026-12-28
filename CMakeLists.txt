@@ -40,6 +40,51 @@ if(CONFIG_TANDEM_YIELD_TO_SOLO)
 	zephyr_ld_options(-Wl,--wrap=bt_conn_le_create)
 endif()
 
+# Tandem: spare layers without "unsaved changes" from the start.
+if(CONFIG_ZMK_STATUS_ADVERTISEMENT AND CONFIG_ZMK_KEYMAP_LAYER_REORDERING AND CONFIG_ZMK_KEYMAP_SETTINGS_STORAGE)
+	target_sources(app PRIVATE src/tandem_layers.c)
+endif()
+
+# Tandem: lights that stay together and each half's cable, over ZMK's own split link.
+if(CONFIG_TANDEM_LINK)
+	target_sources(app PRIVATE src/tandem_link.c)
+	if(CONFIG_ZMK_SPLIT_ROLE_CENTRAL)
+		zephyr_ld_options(-Wl,--wrap=zmk_split_transport_central_peripheral_event_handler)
+		if(CONFIG_ZMK_RGB_UNDERGLOW)
+			zephyr_ld_options(-Wl,--wrap=zmk_rgb_underglow_on -Wl,--wrap=zmk_rgb_underglow_off)
+		endif()
+	else()
+		zephyr_ld_options(-Wl,--wrap=zmk_split_transport_peripheral_command_handler)
+	endif()
+endif()
+
+# Tandem: combos and the knob can be changed from the app, like keys in ZMK Studio.
+if(CONFIG_TANDEM_EDIT_MORE)
+	target_sources(app PRIVATE src/edit_more.c)
+	target_include_directories(app PRIVATE ${APPLICATION_SOURCE_DIR}/src)
+	foreach(part combo keymap)
+		string(TOUPPER ${part} PART)
+		set_property(SOURCE ${APPLICATION_SOURCE_DIR}/src/${part}.c TARGET_DIRECTORY app APPEND PROPERTY
+			COMPILE_OPTIONS "-DTANDEM_IN_${PART}" -include "${CMAKE_CURRENT_SOURCE_DIR}/src/edit_more.h")
+	endforeach()
+	foreach(f set_layer_binding_at_idx check_unsaved_changes save_changes discard_changes reset_settings)
+		zephyr_ld_options(-Wl,--wrap=zmk_keymap_${f})
+	endforeach()
+	zephyr_ld_options(-Wl,--wrap=zmk_behavior_validate_binding)
+	target_sources_ifdef(CONFIG_TANDEM_EDIT_MORE_TEST app PRIVATE tests/edit_more/test.c)
+endif()
+
+# Tandem: the phone edits while the keyboard types elsewhere. Each file here takes ZMK's own in, with one
+# question answered differently.
+if(CONFIG_TANDEM_STUDIO_GUEST)
+	target_include_directories(app PRIVATE ${APPLICATION_SOURCE_DIR}/src ${APPLICATION_SOURCE_DIR}/src/studio)
+	target_sources(app PRIVATE src/studio_guest.c src/studio_guest_rpc.c src/studio_guest_gatt.c)
+	set_source_files_properties(
+		${APPLICATION_SOURCE_DIR}/src/studio/rpc.c ${APPLICATION_SOURCE_DIR}/src/studio/gatt_rpc_transport.c
+		TARGET_DIRECTORY app PROPERTIES HEADER_FILE_ONLY ON)
+	target_sources_ifdef(CONFIG_TANDEM_STUDIO_GUEST_TEST app PRIVATE tests/studio_guest/sim.c)
+endif()
+
 # Tandem: the last Bluetooth profile is kept for the phone, paired from inside the app.
 if(CONFIG_TANDEM_PHONE_SLOT)
 	target_sources(app PRIVATE src/phone_slot.c)
