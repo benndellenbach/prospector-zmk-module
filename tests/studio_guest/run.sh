@@ -16,7 +16,7 @@ n=phone; p "$here/phone"; }
 cd "$BSIM_OUT_PATH/bin"; cp "$out/computer/zephyr/zephyr.exe" tsg_computer; cp "$out/phone/zephyr/zephyr.exe" tsg_phone; cp "$out/dongle/zephyr/zmk.exe" tsg_dongle
 s=tsg$$
 ./tsg_dongle -s=$s -d=0 >"$out/dongle.txt" 2>&1 & ./tsg_computer -s=$s -d=1 >"$out/computer.txt" 2>&1 & ./tsg_phone -s=$s -d=2 >"$out/phone.txt" 2>&1 &
-timeout 500 ./bs_2G4_phy_v1 -s=$s -D=3 -sim_length=170e6 >"$out/phy.txt" 2>&1 || true
+timeout 500 ./bs_2G4_phy_v1 -s=$s -D=3 -sim_length=200e6 >"$out/phy.txt" 2>&1 || true
 wait
 python3 - "$out" <<'P'
 import re,sys

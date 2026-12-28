@@ -150,6 +150,43 @@ static void join(void)
 					      .value_handle = rpc_h, .ccc_handle = rpc_h + 1};
 	SAY("found %d %d %d, subscribe %d", rpc_h, cmd_h, status_h, bt_gatt_subscribe(conn, &s));
 }
+/* Key Press is action 0xC4DD here as on the keyboard. Changes key 4 of the second layer, as the app does. */
+static uint8_t next_id = 10;
+static int change(uint8_t key)
+{
+	uint32_t zz = 0xC4DDu * 2, p1 = 0x70000u | key;
+	uint8_t b[] = {0x08, (zz & 127) | 128, ((zz >> 7) & 127) | 128, zz >> 14, 0x10, (p1 & 127) | 128,
+		       ((p1 >> 7) & 127) | 128, p1 >> 14, 0x18, 0};
+	uint8_t q[40] = {0xAB, 0x08, next_id++, 0x2A, 0, 0x12, 0, 0x08, 1, 0x10, 3, 0x1A, sizeof(b)};
+	int n = 13;
+
+	for (int i = 0; i < sizeof(b); i++) {
+		if (b[i] >= 0xAB && b[i] <= 0xAD) {
+			q[n++] = 0xAC;
+		}
+		q[n++] = b[i];
+	}
+	q[4] = 13 - 5 + sizeof(b);
+	q[6] = 13 - 7 + sizeof(b);
+	q[n++] = 0xAD;
+	got = frames = 0;
+	put(rpc_h, q, n);
+	for (int i = 0; i < 60 && !frames; i++) {
+		k_msleep(50);
+	}
+	return frames;
+}
+static int say(uint8_t what, int ms) /* 1 keymap, 3 unsaved?, 4 save, 5 discard */
+{
+	uint8_t q[] = {0xAB, 0x08, next_id++, 0x2A, 0x02, what << 3, 0x01, 0xAD};
+
+	got = frames = 0;
+	put(rpc_h, q, 8);
+	for (int i = 0; i < ms / 20 && !frames; i++) {
+		k_msleep(20);
+	}
+	return frames;
+}
 int main(void)
 {
 	k_msleep(8000);
@@ -210,8 +247,22 @@ int main(void)
 		k_sem_give(&secure);
 		join();
 		edit(1);
-		ask("visit", keymap);
-		SAY("visit %d: %d answer", i, frames);
+		int a = say(1, 3000), c1 = change(4 + i), c2 = change(5 + i), u = say(3, 3000), sv = say(4, 5000);
+
+		SAY("visit %d: keymap %d change %d %d unsaved %d save %d", i, a, c1, c2, u, sv);
+		SAY("visit %d: %d answer", i, a && c1 && c2 && u && sv);
+		edit(0);
+	}
+	/* The same, staying connected in between, as the app does for a while. */
+	for (int i = 1; i <= 6; i++) {
+		if (!conn) {
+			break;
+		}
+		k_msleep(700);
+		edit(1);
+		int a = say(1, 3000), c = change(10 + i), sv = say(4, 5000);
+
+		SAY("stay %d: keymap %d change %d save %d", i, a, c, sv);
 		edit(0);
 	}
 	SAY("end");
