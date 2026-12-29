@@ -31,6 +31,10 @@
 #if IS_ENABLED(CONFIG_TANDEM_STUDIO_GUEST)
 #include "studio_guest.h"
 #endif
+#if IS_ENABLED(CONFIG_TANDEM_TWO_SYSTEMS)
+#define TANDEM_TWO_SYSTEMS_SELF
+#include "two_systems.h"
+#endif
 
 LOG_MODULE_REGISTER(tandem_remote, CONFIG_ZMK_LOG_LEVEL);
 
@@ -337,6 +341,9 @@ static ssize_t write_mouse(struct bt_conn *conn, const struct bt_gatt_attr *attr
  * mode the 8th byte is 1 (runs without the dongle) or 2 (runs on the dongle), otherwise 0. The 9th
  * byte lists what this firmware can do, TR_CAN_* below, so the app never has to guess from the
  * version. Apps that read fewer bytes ignore the rest.
+ * With two systems per profile (two_systems.c), 5 more: u8 profiles with system A paired, u8 with B paired,
+ * u8 with B connected (bit per profile), u8 how pairing a system goes (TANDEM_PAIR_*, the profile in the
+ * high half), u8 seconds left for it.
  */
 #define TR_CAN_PHONE_SLOT BIT(0) /* the last profile is kept for the phone */
 #define TR_CAN_UNPAIR BIT(1)     /* command 5 */
@@ -344,8 +351,10 @@ static ssize_t write_mouse(struct bt_conn *conn, const struct bt_gatt_attr *attr
 #define TR_CAN_EDIT_KEYS BIT(3)  /* ZMK Studio over Bluetooth, unlocked */
 #define TR_CAN_EDIT_MORE BIT(4)  /* combos and the knob too, src/edit_more.c */
 #define TR_CAN_EDIT_BESIDE BIT(5) /* command 6: editing leaves the typing where it is */
+#define TR_CAN_TWO_SYSTEMS BIT(6) /* commands 7 and 8 */
 #define TR_CAN                                                                                     \
-	(TR_CAN_UNPAIR | (IS_ENABLED(CONFIG_TANDEM_STUDIO_GUEST) ? TR_CAN_EDIT_BESIDE : 0) |       \
+	(TR_CAN_UNPAIR | (IS_ENABLED(CONFIG_TANDEM_TWO_SYSTEMS) ? TR_CAN_TWO_SYSTEMS : 0) |        \
+	 (IS_ENABLED(CONFIG_TANDEM_STUDIO_GUEST) ? TR_CAN_EDIT_BESIDE : 0) |       \
 	 (IS_ENABLED(CONFIG_TANDEM_PHONE_SLOT) ? TR_CAN_PHONE_SLOT : 0) |          \
 	 (IS_ENABLED(CONFIG_ZMK_DUAL_MODE) ? TR_CAN_MODE : 0) |                                    \
 	 (IS_ENABLED(CONFIG_ZMK_STUDIO_TRANSPORT_BLE) && !IS_ENABLED(CONFIG_ZMK_STUDIO_LOCKING)    \
@@ -357,7 +366,7 @@ static ssize_t read_status(struct bt_conn *conn, const struct bt_gatt_attr *attr
 			   uint16_t len, uint16_t offset)
 {
 	enum zmk_transport selected = zmk_endpoint_get_selected().transport;
-	uint8_t v[9] = {TR_VERSION,
+	uint8_t v[14] = {TR_VERSION,
 			(uint8_t)zmk_ble_active_profile_index(),
 			selected == ZMK_TRANSPORT_USB ? 0 : selected == ZMK_TRANSPORT_BLE ? 1 : 0xFF,
 			0,
@@ -382,9 +391,19 @@ static ssize_t read_status(struct bt_conn *conn, const struct bt_gatt_attr *attr
 	v[7] = IS_ENABLED(CONFIG_ZMK_DUAL_MODE_STORE) ? 1 : 2;
 #endif
 
+#if IS_ENABLED(CONFIG_TANDEM_TWO_SYSTEMS)
+	for (int i = 0; i < ZMK_BLE_PROFILE_COUNT && i < 8; i++) {
+		v[9] |= tandem_two_bonded(i, false) ? BIT(i) : 0;
+		v[10] |= tandem_two_bonded(i, true) ? BIT(i) : 0;
+		v[11] |= tandem_two_connected(i, true) ? BIT(i) : 0;
+	}
+	tandem_two_state(&v[12], &v[13]);
+#endif
+
 	claim(conn);
 
-	return bt_gatt_attr_read(conn, attr, buf, len, offset, v, sizeof(v));
+	return bt_gatt_attr_read(conn, attr, buf, len, offset, v,
+				 IS_ENABLED(CONFIG_TANDEM_TWO_SYSTEMS) ? sizeof(v) : 9);
 }
 
 /*
@@ -398,6 +417,10 @@ static ssize_t read_status(struct bt_conn *conn, const struct bt_gatt_attr *attr
 #define TR_CMD_MODE 4 /* 0 switch, 1 run without the dongle, 2 run on the dongle */
 #define TR_CMD_UNPAIR 5 /* forget the device in Bluetooth profile [value] */
 #define TR_CMD_EDIT 6 /* 1 this phone edits, said again every minute; 0 it is done */
+/* Two systems in one profile: [value] is the profile, 0x10 on top for system B. */
+#define TR_CMD_PAIR_SYSTEM 7   /* let it pair, for two minutes */
+#define TR_CMD_FORGET_SYSTEM 8 /* the other one stays */
+#define TR_SECOND 0x10
 
 #if IS_ENABLED(CONFIG_ZMK_DUAL_MODE)
 /* Which one is running the keyboard right now. The answer is fixed per firmware image. */
@@ -456,6 +479,14 @@ static void command_work_cb(struct k_work *work)
 		zmk_ble_prof_select(command[1]);
 	} else if (command[0] == TR_CMD_UNPAIR) {
 		unpair(command[1]);
+#if IS_ENABLED(CONFIG_TANDEM_TWO_SYSTEMS)
+	} else if (command[0] == TR_CMD_PAIR_SYSTEM) {
+		tandem_two_ask(command[1] & 0x0F, command[1] & TR_SECOND);
+	} else if (command[0] == TR_CMD_FORGET_SYSTEM) {
+		if (!tandem_two_forget(command[1] & 0x0F, command[1] & TR_SECOND)) {
+			unpair(command[1] & 0x0F); /* the only one: the profile is empty then */
+		}
+#endif
 #if IS_ENABLED(CONFIG_ZMK_DUAL_MODE)
 	} else if (command[0] == TR_CMD_MODE) {
 		switch_mode(command[1]);
@@ -487,7 +518,12 @@ static ssize_t write_command(struct bt_conn *conn, const struct bt_gatt_attr *at
 		return len;
 	}
 #endif
-	if ((b[0] != TR_CMD_PROFILE && b[0] != TR_CMD_OUTPUT && b[0] != TR_CMD_SET_OUTPUT &&
+	bool system = b[0] == TR_CMD_PAIR_SYSTEM || b[0] == TR_CMD_FORGET_SYSTEM;
+
+	if (system && (!IS_ENABLED(CONFIG_TANDEM_TWO_SYSTEMS) || (b[1] & ~TR_SECOND) >= ZMK_BLE_PROFILE_COUNT)) {
+		return BT_GATT_ERR(BT_ATT_ERR_VALUE_NOT_ALLOWED);
+	}
+	if ((!system && b[0] != TR_CMD_PROFILE && b[0] != TR_CMD_OUTPUT && b[0] != TR_CMD_SET_OUTPUT &&
 	     b[0] != TR_CMD_UNPAIR &&
 	     !(IS_ENABLED(CONFIG_ZMK_DUAL_MODE) && b[0] == TR_CMD_MODE)) ||
 	    (b[0] == TR_CMD_MODE && b[1] > 2) ||

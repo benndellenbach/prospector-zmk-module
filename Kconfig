@@ -786,8 +786,8 @@ config TANDEM_TWO_SYSTEMS
     help
       A second Bluetooth address for the second system, so both stay paired and the one that runs
       connects. Needs CONFIG_BT_ID_MAX=2 and one more of CONFIG_BT_MAX_CONN,
-      CONFIG_BT_EXT_ADV_MAX_ADV_SET and CONFIG_BT_CTLR_ADV_SET. Paired with a key: tandem_reset,
-      action 2. See src/two_systems.c.
+      CONFIG_BT_EXT_ADV_MAX_ADV_SET and CONFIG_BT_CTLR_ADV_SET. Paired from Tandem or with a
+      key: tandem_reset, action 2. See src/two_systems.c.
 
 config TANDEM_TWO_SYSTEMS_WINDOW_S
     int "Seconds in which the second system can be paired after the key"

@@ -55,6 +55,9 @@ struct zmk_status_adv_data {
  */
 #define TANDEM_LEFT_CABLE  (1 << 0)
 #define TANDEM_RIGHT_CABLE (1 << 1)
+/** The computer in the selected profile has two systems (two_systems.c), and the second one is connected. */
+#define TANDEM_TWO_PAIRED (1 << 2)
+#define TANDEM_SECOND_RUNS (1 << 3)
 #define TANDEM_LEFT_KNOWN  (1 << 4)
 #define TANDEM_RIGHT_KNOWN (1 << 5)
 
@@ -101,7 +104,7 @@ uint8_t tandem_link_cables_known(void);
 #endif
 
 #define PROSPECTOR_MODULE_VERSION_MAJOR  2
-#define PROSPECTOR_MODULE_VERSION_MINOR  7
+#define PROSPECTOR_MODULE_VERSION_MINOR  8
 #define PROSPECTOR_MODULE_VERSION_PATCH  0
 #define PROSPECTOR_MODULE_VERSION_DEV    0  /* 0=release, 1=dev */
 

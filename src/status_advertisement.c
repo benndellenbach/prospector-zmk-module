@@ -22,6 +22,10 @@
 #include <zmk/usb.h>
 #include <zmk/endpoints.h>
 #include <zmk/hid.h>
+#if IS_ENABLED(CONFIG_TANDEM_TWO_SYSTEMS)
+#define TANDEM_TWO_SYSTEMS_SELF
+#include "two_systems.h"
+#endif
 #include <zmk/status_advertisement.h>
 #include <zmk/events/modifiers_state_changed.h>
 #include <zmk/events/keycode_state_changed.h>
@@ -939,6 +943,16 @@ static void build_manufacturer_payload(void) {
             v |= TANDEM_RIGHT_KNOWN | ((on & BIT(right)) ? TANDEM_RIGHT_CABLE : 0);
         }
         manufacturer_data.device_index = v;
+    }
+#endif
+#if IS_ENABLED(CONFIG_TANDEM_TWO_SYSTEMS)
+    {
+        uint8_t now = zmk_ble_active_profile_index();
+
+        if (tandem_two_bonded(now, false) && tandem_two_bonded(now, true)) {
+            manufacturer_data.device_index |=
+                TANDEM_TWO_PAIRED | (tandem_two_connected(now, true) ? TANDEM_SECOND_RUNS : 0);
+        }
     }
 #endif
 

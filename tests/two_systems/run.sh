@@ -15,16 +15,25 @@ if [ -z "$ONLY_RUN" ]; then
 	z dongle -DEXTRA_CONF_FILE="$here/dongle.conf" -DCONFIG_ZMK_SPLIT_ROLE_CENTRAL=y
 	z old -DEXTRA_CONF_FILE="$here/dongle.conf;$here/old.conf" -DCONFIG_ZMK_SPLIT_ROLE_CENTRAL=y -DEXTRA_DTC_OVERLAY_FILE="$here/again.overlay"
 	z again -DEXTRA_CONF_FILE="$here/dongle.conf" -DCONFIG_ZMK_SPLIT_ROLE_CENTRAL=y -DEXTRA_DTC_OVERLAY_FILE="$here/again.overlay"
+	z duo -DEXTRA_CONF_FILE="$here/dongle.conf;$here/duo.conf" -DCONFIG_ZMK_SPLIT_ROLE_CENTRAL=y -DDTS_EXTRA_CPPFLAGS=-DDUO
 fi
 cd "$BSIM_OUT_PATH/bin"
-for n in dongle old again half1 half2; do cp "$out/$n/zephyr/zmk.exe" tts_$n; done; cp "$out/system1/zephyr/zephyr.exe" tts_1; cp "$out/system2/zephyr/zephyr.exe" tts_2; cp tts_2 tts_3
+for n in dongle old again duo half1 half2; do cp "$out/$n/zephyr/zmk.exe" tts_$n; done; cp "$out/system1/zephyr/zephyr.exe" tts_1; cp "$out/system2/zephyr/zephyr.exe" tts_2; cp tts_2 tts_3
 # SWAP=1: the one with the key for private addresses is paired second.
 [ -z "$SWAP" ] || { cp tts_1 tts_t; cp tts_2 tts_1; cp tts_t tts_2; }
+# Real encryption: without it the simulator takes every private address for the same device.
+# Two of those computers at the same time, everything asked for by the phone, then switched off and on again.
+duo() { # name, dongle, seconds, -flash_erase or nothing
+	s=tts$$$1; export DUO=1; ./tts_$2 -RealEncryption=1 -s=$s -d=0 -flash="$out/duo.bin" $4 >"$out/$1_dongle.txt" 2>&1 &
+	for i in "1 1" "2 2" "3 3" "6 1" "7 2" "8 2"; do set -- $1 $2 $3 "$4" $i; ./tts_$6 -RealEncryption=1 -s=$s -d=$5 -flash="$out/duo$5.bin" $4 >"$out/$1_host$5.txt" 2>&1 & done
+	for i in 1 2; do ./tts_half$i -RealEncryption=1 -s=$s -d=$((3+i)) -flash="$out/duohalf$i.bin" $4 >"$out/$1_half$i.txt" 2>&1 & done
+	timeout 1500 ./bs_2G4_phy_v1 -s=$s -D=9 -sim_length=${3}e6 >"$out/phy.txt" 2>&1 || true; wait; unset DUO; }
 go() { # name, dongle, seconds, -flash_erase or nothing. Flash is a file, so the second run is everything switched on again.
-	s=tts$$$1; ./tts_$2 -s=$s -d=0 -flash="$out/dongle.bin" $4 >"$out/$1_dongle.txt" 2>&1 &
-	for i in 1 2 3; do ./tts_$i -s=$s -d=$i -flash="$out/host$i.bin" $4 >"$out/$1_host$i.txt" 2>&1 & done
-	for i in 1 2; do ./tts_half$i -s=$s -d=$((3+i)) -flash="$out/half$i.bin" $4 >"$out/$1_half$i.txt" 2>&1 & done
+	s=tts$$$1; ./tts_$2 -RealEncryption=1 -s=$s -d=0 -flash="$out/dongle.bin" $4 >"$out/$1_dongle.txt" 2>&1 &
+	for i in 1 2 3; do ./tts_$i -RealEncryption=1 -s=$s -d=$i -flash="$out/host$i.bin" $4 >"$out/$1_host$i.txt" 2>&1 & done
+	for i in 1 2; do ./tts_half$i -RealEncryption=1 -s=$s -d=$((3+i)) -flash="$out/half$i.bin" $4 >"$out/$1_half$i.txt" 2>&1 & done
 	timeout 900 ./bs_2G4_phy_v1 -s=$s -D=6 -sim_length=${3}e6 >"$out/phy.txt" 2>&1 || true; wait; }
+if [ -z "$NO_DUO" ]; then duo duo duo 265 -flash_erase; duo duoagain again 134; python3 "$here/check_duo.py" "$out"; [ -z "$ONLY_DUO" ] || exit 0; fi
 go first dongle ${FIRST:-213} -flash_erase; [ -z "$FIRST" ] || exit 0
 go second again 181
 # Back to firmware without this, which only knows the first system, and forward again.

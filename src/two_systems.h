@@ -8,6 +8,21 @@
 
 struct bt_conn *tandem_two_lookup(uint8_t id, const bt_addr_le_t *peer);
 int tandem_two_unpair(uint8_t id, const bt_addr_le_t *peer);
+/* For Tandem: how pairing a system goes, in the status of tandem_remote.c. */
+#define TANDEM_PAIR_IDLE 0
+#define TANDEM_PAIR_OPEN 1  /* pair now */
+#define TANDEM_PAIR_DONE 2
+#define TANDEM_PAIR_LATE 3  /* nobody came in time */
+#define TANDEM_PAIR_OTHER 4 /* that was another computer, forgotten again */
+#define TANDEM_PAIR_EMPTY 5 /* no computer in this profile yet, or it is the phone's */
+#define TANDEM_PAIR_THERE 6 /* that system is connected now */
+
+void tandem_two_ask(uint8_t profile, bool second);
+bool tandem_two_forget(uint8_t profile, bool second);
+bool tandem_two_bonded(uint8_t profile, bool second);
+bool tandem_two_connected(uint8_t profile, bool second);
+void tandem_two_state(uint8_t *how, uint8_t *left);
+
 int tandem_two_auth(const struct bt_conn_auth_cb *cb);
 int tandem_two_auth_info(struct bt_conn_auth_info_cb *cb);
 

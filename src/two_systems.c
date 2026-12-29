@@ -8,15 +8,17 @@
  * same. While that profile is selected and not connected, both addresses advertise, and the system that is
  * running answers to the one it knows. Nothing has to be pressed after a restart.
  *
- * The second system is paired from a key: tandem_two_systems_pair(), &tandem_reset with action 2. For
- * TANDEM_TWO_SYSTEMS_WINDOW_S seconds the keyboard then shows up under its name with " 2" behind it. Only
- * the computer that is in the selected profile can pair there. Clearing the profile forgets both.
+ * The second system is paired from Tandem (tandem_two_ask(), a command in tandem_remote.c) or from a key
+ * (tandem_two_systems_pair(), &tandem_reset with action 2). For TANDEM_TWO_SYSTEMS_WINDOW_S seconds the
+ * keyboard then shows up under its name with " B" behind it. Only the computer that is in the selected
+ * profile can pair there. Clearing the profile forgets both; Tandem can forget one of them, and let that one
+ * pair again. A is the system with the usual address, B the one with the second.
  *
  * Zephyr refuses two pairings with one device, because the controller's list for private addresses has one
  * entry per device. The second pairing stays out of that list (the wrappers at the end). A second system that
  * hides its address is recognised by the host part of Zephyr instead.
  *
- * One computer at a time can have a second system.
+ * Every profile can have a second system, except the one kept for the phone. two_systems_keys.h makes the room.
  */
 #define TANDEM_TWO_SYSTEMS_SELF
 #include "two_systems.h"
@@ -42,16 +44,40 @@ bool bt_addr_le_is_bonded(uint8_t id, const bt_addr_le_t *addr);
 LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
 
 #define SECOND 1 /* the second address */
-#define NAME CONFIG_ZMK_KEYBOARD_NAME " 2"
+#define NAME CONFIG_ZMK_KEYBOARD_NAME " B"
 
 BUILD_ASSERT(CONFIG_BT_ID_MAX >= 2, "Two systems need CONFIG_BT_ID_MAX=2");
 
 static struct bt_le_ext_adv *set;
 static bool running;
 static uint8_t latest = BT_ID_DEFAULT; /* the address that was connected to last */
-static int64_t window_until;
 
-static bool window_open(void) { return k_uptime_get() < window_until; }
+/* One system is asked for at a time: until when, which address and which profile. */
+static int64_t window_until;
+static uint8_t window_id = SECOND;
+static uint8_t window_profile;
+/* How the last one went, for Tandem: TANDEM_PAIR_*. */
+static uint8_t outcome;
+
+static bool window_open(uint8_t id)
+{
+	return k_uptime_get() < window_until && id == window_id &&
+	       window_profile == zmk_ble_active_profile_index();
+}
+
+static void window_close(uint8_t how)
+{
+	window_until = 0;
+	outcome = how;
+}
+
+static bool has_second(void)
+{
+	size_t n = 0;
+
+	bt_id_get(NULL, &n);
+	return n > SECOND;
+}
 
 static uint8_t id_of(struct bt_conn *conn, uint8_t *role)
 {
@@ -77,16 +103,14 @@ static const struct bt_data sd[] = {BT_DATA(BT_DATA_NAME_COMPLETE, NAME, sizeof(
 static bool wanted(void)
 {
 	return !zmk_ble_active_profile_is_open() && !zmk_ble_active_profile_is_connected() &&
-	       (window_open() || bt_addr_le_is_bonded(SECOND, zmk_ble_active_profile_addr()));
+	       (window_open(SECOND) || bt_addr_le_is_bonded(SECOND, zmk_ble_active_profile_addr()));
 }
 
 static int start(void)
 {
-	size_t n = 0;
 	int err;
 
-	bt_id_get(NULL, &n);
-	if (n <= SECOND) {
+	if (!has_second()) {
 		/* Once in the keyboard's life: Zephyr keeps the address with the pairings. */
 		err = bt_id_create(NULL, NULL);
 		if (err < 0) {
@@ -137,9 +161,15 @@ static void look_cb(struct k_work *work)
 		bt_le_ext_adv_stop(set);
 		running = false;
 	}
-	if (running && window_open()) {
-		/* Look again when the time to pair is over. */
-		k_work_reschedule(&look, K_MSEC(window_until - k_uptime_get() + 10));
+	if (outcome == TANDEM_PAIR_OPEN) {
+		int64_t left = window_until - k_uptime_get();
+
+		if (left > 0) {
+			/* Look again when the time to pair is over. */
+			k_work_reschedule(&look, K_MSEC(left + 10));
+		} else {
+			window_close(TANDEM_PAIR_LATE);
+		}
 	}
 }
 
@@ -199,28 +229,97 @@ static int profile_listener(const zmk_event_t *eh)
 ZMK_LISTENER(tandem_two_systems, profile_listener);
 ZMK_SUBSCRIPTION(tandem_two_systems, zmk_ble_active_profile_changed);
 
-static void pair_cb(struct k_work *work)
+static bool bonded(uint8_t id, uint8_t profile)
+{
+	bt_addr_le_t *a = zmk_ble_profile_address(profile);
+
+	return a && !zmk_ble_profile_is_open(profile) && (id == BT_ID_DEFAULT || has_second()) &&
+	       bt_addr_le_is_bonded(id, a);
+}
+
+static void ask_cb(struct k_work *work)
 {
 	struct bt_conn *now;
 
+	outcome = TANDEM_PAIR_IDLE;
+	window_until = 0;
+	if (window_profile != zmk_ble_active_profile_index()) {
+		zmk_ble_prof_select(window_profile);
+	}
 	if (zmk_ble_active_profile_is_open()) {
 		LOG_WRN("two systems: this profile is empty, pair the first system as usual");
+		outcome = TANDEM_PAIR_EMPTY;
 		return;
 	}
-	now = bt_conn_lookup_addr_le(SECOND, zmk_ble_active_profile_addr());
+	if (IS_ENABLED(CONFIG_TANDEM_PHONE_SLOT) && window_profile == ZMK_BLE_PROFILE_COUNT - 1) {
+		LOG_WRN("two systems: not for the phone");
+		outcome = TANDEM_PAIR_EMPTY;
+		return;
+	}
+	now = bt_conn_lookup_addr_le(window_id, zmk_ble_active_profile_addr());
 	if (now) {
-		LOG_WRN("two systems: the second system is connected already");
+		LOG_WRN("two systems: that system is connected already");
 		bt_conn_unref(now);
+		outcome = TANDEM_PAIR_THERE;
 		return;
 	}
-	bt_unpair(SECOND, NULL);
+	if (bonded(window_id, window_profile)) {
+		bt_unpair(window_id, zmk_ble_active_profile_addr());
+	}
 	window_until = k_uptime_get() + CONFIG_TANDEM_TWO_SYSTEMS_WINDOW_S * 1000LL;
-	LOG_INF("two systems: pair " NAME " now");
+	outcome = TANDEM_PAIR_OPEN;
+	LOG_INF("two systems: pair %s now", window_id == SECOND ? NAME : CONFIG_ZMK_KEYBOARD_NAME);
 	k_work_reschedule(&look, K_NO_WAIT);
 }
-static K_WORK_DEFINE(pair, pair_cb);
+static K_WORK_DEFINE(ask, ask_cb);
 
-void tandem_two_systems_pair(void) { k_work_submit(&pair); }
+void tandem_two_ask(uint8_t profile, bool second)
+{
+	window_profile = profile;
+	window_id = second ? SECOND : BT_ID_DEFAULT;
+	k_work_submit(&ask);
+}
+
+void tandem_two_systems_pair(void) { tandem_two_ask(zmk_ble_active_profile_index(), true); }
+
+bool tandem_two_bonded(uint8_t profile, bool second)
+{
+	return bonded(second ? SECOND : BT_ID_DEFAULT, profile);
+}
+
+bool tandem_two_connected(uint8_t profile, bool second)
+{
+	bt_addr_le_t *a = zmk_ble_profile_address(profile);
+	struct bt_conn *c = a && !zmk_ble_profile_is_open(profile)
+				    ? bt_conn_lookup_addr_le(second ? SECOND : BT_ID_DEFAULT, a)
+				    : NULL;
+
+	if (c) {
+		bt_conn_unref(c);
+	}
+	return c != NULL;
+}
+
+void tandem_two_state(uint8_t *how, uint8_t *left)
+{
+	int64_t ms = window_until - k_uptime_get();
+
+	*how = outcome | (window_profile << 4);
+	*left = outcome == TANDEM_PAIR_OPEN && ms > 0 ? MIN(255, (ms + 999) / 1000) : 0;
+}
+
+/* Forgets one system. The other keeps working. Returns false when it is the only one. */
+bool tandem_two_forget(uint8_t profile, bool second)
+{
+	if (!bonded(second ? BT_ID_DEFAULT : SECOND, profile)) {
+		return false;
+	}
+	window_close(TANDEM_PAIR_IDLE);
+	bt_unpair(second ? SECOND : BT_ID_DEFAULT, zmk_ble_profile_address(profile));
+	LOG_INF("two systems: system %s of profile %d forgotten", second ? "B" : "A", profile);
+	k_work_reschedule(&look, K_MSEC(50));
+	return true;
+}
 
 /* ---- what ZMK's ble.c asks ---- */
 
@@ -236,14 +335,13 @@ struct bt_conn *tandem_two_lookup(uint8_t id, const bt_addr_le_t *peer)
 
 int tandem_two_unpair(uint8_t id, const bt_addr_le_t *peer)
 {
-	size_t n = 0;
-
-	bt_id_get(NULL, &n);
-	if (n > SECOND && (!peer || bt_addr_le_is_bonded(SECOND, peer))) {
+	if (has_second() && (!peer || bt_addr_le_is_bonded(SECOND, peer))) {
 		LOG_INF("two systems: the second pairing goes too");
 		bt_unpair(SECOND, peer);
 	}
-	window_until = 0;
+	if (outcome == TANDEM_PAIR_OPEN) {
+		window_close(TANDEM_PAIR_IDLE);
+	}
 	return bt_unpair(id, peer);
 }
 
@@ -252,37 +350,56 @@ static struct bt_conn_auth_info_cb auth_info;
 static const struct bt_conn_auth_cb *zmk_auth;
 static const struct bt_conn_auth_info_cb *zmk_auth_info;
 
+/* Does this connection at the second address, or at the usual one while it is asked for again, belong here? */
+static bool ours(struct bt_conn *conn, uint8_t *id)
+{
+	*id = id_of(conn, NULL);
+	return *id == SECOND || (window_open(*id) && !zmk_ble_active_profile_is_open());
+}
+
 static enum bt_security_err accept(struct bt_conn *conn, const struct bt_conn_pairing_feat *const feat)
 {
-	if (id_of(conn, NULL) != SECOND) {
+	uint8_t id, role;
+	const bt_addr_le_t *who = bt_conn_get_dst(conn);
+
+	id_of(conn, &role);
+	if (role != BT_CONN_ROLE_PERIPHERAL || !ours(conn, &id)) {
 		return zmk_auth->pairing_accept(conn, feat);
 	}
-	/* Whether it is the same computer shows at the end: it may hide its address until then. */
-	if (window_open()) {
-		return BT_SECURITY_ERR_SUCCESS;
+	/* A computer of another profile keeps the pairing it has. */
+	if (!window_open(id) || (!bt_addr_le_eq(who, zmk_ble_active_profile_addr()) && bt_addr_le_is_bonded(id, who))) {
+		LOG_WRN("two systems: pairing refused, not asked for");
+		return BT_SECURITY_ERR_PAIR_NOT_ALLOWED;
 	}
-	LOG_WRN("two systems: pairing refused, not asked for");
-	return BT_SECURITY_ERR_PAIR_NOT_ALLOWED;
+	/* Whether it is the same computer shows at the end: it may hide its address until then. */
+	return BT_SECURITY_ERR_SUCCESS;
 }
 
 static bt_addr_le_t stranger;
-static void forget_cb(struct k_work *work) { bt_unpair(SECOND, &stranger); }
+static uint8_t stranger_id;
+static void forget_cb(struct k_work *work) { bt_unpair(stranger_id, &stranger); }
 static K_WORK_DEFINE(forget, forget_cb);
 
 static void complete(struct bt_conn *conn, bool bonded)
 {
-	if (id_of(conn, NULL) != SECOND) {
+	uint8_t id, role;
+
+	id_of(conn, &role);
+	if (role != BT_CONN_ROLE_PERIPHERAL || !ours(conn, &id)) {
 		zmk_auth_info->pairing_complete(conn, bonded);
 		return;
 	}
 	if (!bt_addr_le_eq(bt_conn_get_dst(conn), zmk_ble_active_profile_addr())) {
 		LOG_WRN("two systems: that is another computer, forgotten again");
 		bt_addr_le_copy(&stranger, bt_conn_get_dst(conn));
+		stranger_id = id;
+		window_close(TANDEM_PAIR_OTHER);
 		k_work_submit(&forget);
+		k_work_reschedule(&look, K_MSEC(50));
 		return;
 	}
-	LOG_INF("two systems: second system paired");
-	window_until = 0;
+	LOG_INF("two systems: system %s paired", id == SECOND ? "B" : "A");
+	window_close(TANDEM_PAIR_DONE);
 	k_work_submit(&tidy);
 }
 
