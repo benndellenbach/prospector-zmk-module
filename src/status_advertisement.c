@@ -22,6 +22,10 @@
 #include <zmk/usb.h>
 #include <zmk/endpoints.h>
 #include <zmk/hid.h>
+#if IS_ENABLED(CONFIG_TANDEM_TWO_SYSTEMS)
+#define TANDEM_TWO_SYSTEMS_SELF
+#include "two_systems.h"
+#endif
 #include <zmk/status_advertisement.h>
 #include <zmk/events/modifiers_state_changed.h>
 #include <zmk/events/keycode_state_changed.h>
@@ -919,6 +923,39 @@ static void build_manufacturer_payload(void) {
     uint8_t aux1_battery = levels[CONFIG_ZMK_STATUS_ADV_AUX1_PERIPHERAL];
     uint8_t aux2_battery = levels[CONFIG_ZMK_STATUS_ADV_AUX2_PERIPHERAL];
 
+#if IS_ENABLED(CONFIG_TANDEM_LINK)
+    // Tandem: which halves have power on their USB port. High bits say who has told.
+    {
+        uint8_t on = tandem_link_cables();
+        uint8_t known = tandem_link_cables_known();
+        bool aux = strcmp(CONFIG_ZMK_STATUS_ADV_CENTRAL_SIDE, "AUX") == 0;
+        // Without a dongle the only other half is the one the central is not.
+        int left = aux ? CONFIG_ZMK_STATUS_ADV_LEFT_PERIPHERAL : CONFIG_ZMK_STATUS_ADV_HALF_PERIPHERAL;
+        int right = aux ? CONFIG_ZMK_STATUS_ADV_RIGHT_PERIPHERAL : CONFIG_ZMK_STATUS_ADV_HALF_PERIPHERAL;
+
+        bool central_left = strcmp(CONFIG_ZMK_STATUS_ADV_CENTRAL_SIDE, "LEFT") == 0;
+        uint8_t v = 0;
+
+        if ((aux || !central_left) && (known & BIT(left))) {
+            v |= TANDEM_LEFT_KNOWN | ((on & BIT(left)) ? TANDEM_LEFT_CABLE : 0);
+        }
+        if ((aux || central_left) && (known & BIT(right))) {
+            v |= TANDEM_RIGHT_KNOWN | ((on & BIT(right)) ? TANDEM_RIGHT_CABLE : 0);
+        }
+        manufacturer_data.device_index = v;
+    }
+#endif
+#if IS_ENABLED(CONFIG_TANDEM_TWO_SYSTEMS)
+    {
+        uint8_t now = zmk_ble_active_profile_index();
+
+        if (tandem_two_bonded(now, false) && tandem_two_bonded(now, true)) {
+            manufacturer_data.device_index |=
+                TANDEM_TWO_PAIRED | (tandem_two_connected(now, true) ? TANDEM_SECOND_RUNS : 0);
+        }
+    }
+#endif
+
     /*
      * Scanner display mapping:
      *   battery_level         -> LEFT arc on screen
@@ -971,7 +1008,7 @@ static void build_manufacturer_payload(void) {
     // Receiver must use %.4s or memcpy+null, never raw %s
     memset(manufacturer_data.layer_name, 0, sizeof(manufacturer_data.layer_name));
 #if IS_ENABLED(CONFIG_ZMK_SPLIT_ROLE_CENTRAL) || !IS_ENABLED(CONFIG_ZMK_SPLIT)
-    const char *layer_name = zmk_keymap_layer_name(layer);
+    const char *layer_name = zmk_keymap_layer_name(zmk_keymap_layer_index_to_id(layer)); // Tandem: a moved layer keeps its own name
     if (layer_name && layer_name[0] != '\0') {
         size_t len = strlen(layer_name);
         if (len > sizeof(manufacturer_data.layer_name)) {
@@ -1302,7 +1339,8 @@ static void adv_work_handler(struct k_work *work) {
 #endif
             if (perr == 0) {
                 zmk_adv_was_active = true; // ZMK is advertising; nothing to do
-            } else if (perr == -EAGAIN) {
+            } else if (perr == -EAGAIN || perr == -EINVAL) {
+                // -EINVAL: Zephyr has dropped the slot, as it does once somebody connected through it.
                 zmk_adv_was_active = false;
 #if KERNEL_VERSION_MAJOR >= 4
                 perr = bt_le_adv_start(&proxy_connectable_params,

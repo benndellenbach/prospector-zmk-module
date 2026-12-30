@@ -21,6 +21,9 @@
 #include <zephyr/logging/log.h>
 #include <zmk/split/bluetooth/uuid.h>
 
+/* From Zephyr's host/conn_internal.h. */
+bool bt_addr_le_is_bonded(uint8_t id, const bt_addr_le_t *addr);
+
 LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
 
 #define SOLO_QUIET_MS 15000

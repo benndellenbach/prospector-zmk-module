@@ -1,0 +1,6 @@
+#include <dt-bindings/zmk/kscan_mock.h>
+/* Half 2 types one key over and over. */
+#define T ZMK_MOCK_PRESS(0,1,100) ZMK_MOCK_RELEASE(0,1,900)
+#define T10 T T T T T T T T T T
+#define T100 T10 T10 T10 T10 T10 T10 T10 T10 T10 T10
+&kscan { events = <ZMK_MOCK_RELEASE(0,1,500) T100 T100 T100 T100 T100>; };

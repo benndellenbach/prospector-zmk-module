@@ -1,0 +1,45 @@
+#define ZMK_POINTING_DEFAULT_SCRL_VAL 12
+#include <dt-bindings/zmk/keys.h>
+#include <dt-bindings/zmk/pointing.h>
+#include <zephyr/dt-bindings/input/input-event-codes.h>
+#include <behaviors.dtsi>
+#include <dt-bindings/zmk/kscan_mock.h>
+
+/ {
+    behaviors {
+        tap_kp: tap_kp {
+            compatible = "zmk,behavior-macro-one-param";
+            #binding-cells = <1>;
+            bindings = <&macro_param_1to1>, <&macro_tap &kp MACRO_PLACEHOLDER>;
+        };
+        wheel: wheel {
+            compatible = "zmk,behavior-input-two-axis";
+            #binding-cells = <1>;
+            x-input-code = <INPUT_REL_HWHEEL>;
+            y-input-code = <INPUT_REL_WHEEL>;
+            time-to-max-speed-ms = <300>;
+            acceleration-exponent = <0>;
+        };
+    };
+    wheel_turn: wheel_turn {
+        compatible = "zmk,behavior-sensor-rotate";
+        #sensor-binding-cells = <0>;
+        bindings = <&wheel SCRL_DOWN>, <&wheel SCRL_UP>;
+        tap-ms = <100>;
+    };
+    combos {
+        compatible = "zmk,combos";
+        three { bindings = <&kp N3>; key-positions = <0 1 2>; };
+        esc { bindings = <&tap_kp ESC>; key-positions = <0 1>; layers = <0>; };
+        two { bindings = <&kp N2>; key-positions = <2 3>; };
+    };
+    keymap {
+        compatible = "zmk,keymap";
+        base { bindings = <&kp A &kp B &kp C &kp D>; sensor-bindings = <&inc_dec_kp X Y>; };
+        up { bindings = <&trans &trans &trans &kp Z>; };
+        roll { bindings = <&trans &trans &trans &trans>; sensor-bindings = <&wheel_turn>; };
+    };
+    knob: knob { compatible = "zmk,sensor-encoder-mock"; event-startup-delay = <1>; event-period = <60000000>; events = <0>; };
+    sensors: sensors { compatible = "zmk,keymap-sensors"; sensors = <&knob>; triggers-per-rotation = <20>; };
+};
+&kscan { events = <ZMK_MOCK_RELEASE(1,1,30000)>; };
