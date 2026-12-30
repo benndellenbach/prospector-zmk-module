@@ -348,7 +348,7 @@ static ssize_t write_mouse(struct bt_conn *conn, const struct bt_gatt_attr *attr
 #define TR_CAN_PHONE_SLOT BIT(0) /* the last profile is kept for the phone */
 #define TR_CAN_UNPAIR BIT(1)     /* command 5 */
 #define TR_CAN_MODE BIT(2)       /* command 4 */
-#define TR_CAN_EDIT_KEYS BIT(3)  /* ZMK Studio over Bluetooth, unlocked */
+#define TR_CAN_EDIT_KEYS BIT(3)  /* ZMK Studio over Bluetooth, not locked for the phone */
 #define TR_CAN_EDIT_MORE BIT(4)  /* combos and the knob too, src/edit_more.c */
 #define TR_CAN_EDIT_BESIDE BIT(5) /* command 6: editing leaves the typing where it is */
 #define TR_CAN_TWO_SYSTEMS BIT(6) /* commands 7 and 8 */
@@ -357,7 +357,8 @@ static ssize_t write_mouse(struct bt_conn *conn, const struct bt_gatt_attr *attr
 	 (IS_ENABLED(CONFIG_TANDEM_STUDIO_GUEST) ? TR_CAN_EDIT_BESIDE : 0) |       \
 	 (IS_ENABLED(CONFIG_TANDEM_PHONE_SLOT) ? TR_CAN_PHONE_SLOT : 0) |          \
 	 (IS_ENABLED(CONFIG_ZMK_DUAL_MODE) ? TR_CAN_MODE : 0) |                                    \
-	 (IS_ENABLED(CONFIG_ZMK_STUDIO_TRANSPORT_BLE) && !IS_ENABLED(CONFIG_ZMK_STUDIO_LOCKING)    \
+	 (IS_ENABLED(CONFIG_ZMK_STUDIO_TRANSPORT_BLE) &&                                           \
+			  (!IS_ENABLED(CONFIG_ZMK_STUDIO_LOCKING) || IS_ENABLED(CONFIG_TANDEM_STUDIO_GUEST)) \
 		  ? TR_CAN_EDIT_KEYS |                                                             \
 			    (IS_ENABLED(CONFIG_TANDEM_EDIT_MORE) ? TR_CAN_EDIT_MORE : 0)          \
 		  : 0))

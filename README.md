@@ -37,7 +37,15 @@ manifest:
       path: modules/prospector-zmk-module
 ```
 
-Every `CONFIG_ZMK_STATUS_ADV_...` option stays as in the upstream instructions. Only the split central (or the dongle) broadcasts. Raise the version in `include/zmk/status_advertisement.h` with every release: the app shows it.
+Then one line in the keyboard's `.conf`. The file may be shared by both halves; on a half that is not the central it does nothing:
+
+```
+CONFIG_TANDEM=y
+```
+
+It turns on the broadcast, Remote, the phone slot and editing (ZMK Studio, when the keyboard has a physical layout). Two systems is separate: `CONFIG_TANDEM_TWO_SYSTEMS=y`. Studio's lock stays: a paired phone that asks to edit is let in for as long as it edits, computers still unlock as usual.
+
+Every `CONFIG_ZMK_STATUS_ADV_...` option stays as in the upstream instructions and can be set next to it. Only the split central (or the dongle) broadcasts. Raise the version in `include/zmk/status_advertisement.h` with every release: the app shows it.
 
 ---
 

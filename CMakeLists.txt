@@ -154,3 +154,16 @@ if(CONFIG_SHIELD_PROSPECTOR_ADAPTER)
 endif()
 
 # Scanner shield sources are handled by boards/shields/prospector_scanner/CMakeLists.txt
+
+# Tandem: say plainly what is wrong instead of failing on a missing function later.
+if(CONFIG_TANDEM)
+	if("${KERNEL_VERSION_MAJOR}.${KERNEL_VERSION_MINOR}" VERSION_LESS 4.1)
+		message(FATAL_ERROR "Tandem needs ZMK main (Zephyr 4.1 or newer). Set zmk to revision: main, or a commit of it, in config/west.yml.")
+	endif()
+	if(NOT CONFIG_ZMK_BLE)
+		message(WARNING "CONFIG_TANDEM does nothing on a board without Bluetooth.")
+	endif()
+	if(CONFIG_ZMK_STATUS_ADVERTISEMENT AND NOT CONFIG_ZMK_STUDIO)
+		message(STATUS "Tandem: no editing from the phone, ZMK Studio is off or this keyboard has no physical layout.")
+	endif()
+endif()

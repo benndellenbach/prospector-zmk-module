@@ -9,6 +9,7 @@
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 #include <zmk/ble.h>
+#include <zmk/studio/core.h>
 #include <zmk/workqueue.h>
 
 #include "studio_guest.h"
@@ -36,6 +37,36 @@ static void refresh_cb(struct k_work *work)
 }
 static K_WORK_DEFINE(refresh_work, refresh_cb);
 
+#if IS_ENABLED(CONFIG_ZMK_STUDIO_LOCKING)
+/*
+ * Studio's lock is for computers and pages that are not asked for. A phone that is paired with the keyboard
+ * and asks to edit has shown enough: it opens for as long as the phone edits. One that was open before stays so.
+ */
+static bool opened;
+static void lock_cb(struct k_work *work)
+{
+	bool locked = zmk_studio_core_get_lock_state() == ZMK_STUDIO_CORE_LOCK_STATE_LOCKED;
+
+	if (guest && locked) {
+		opened = true;
+		zmk_studio_core_unlock();
+	} else if (!guest && opened) {
+		opened = false;
+		if (!locked) {
+			zmk_studio_core_lock();
+		}
+	}
+}
+static K_WORK_DEFINE(lock_work, lock_cb);
+#endif
+
+static void look_at_lock(void)
+{
+#if IS_ENABLED(CONFIG_ZMK_STUDIO_LOCKING)
+	k_work_submit_to_queue(zmk_workqueue_lowprio_work_q(), &lock_work);
+#endif
+}
+
 /* Not on the system queue: Studio may be sending just now, and that queue is what sends. */
 static void refresh(void)
 {
@@ -56,6 +87,7 @@ static void take(struct bt_conn *conn)
 	if (old != conn) {
 		refresh();
 	}
+	look_at_lock();
 }
 
 static void lapse_cb(struct k_work *work)
